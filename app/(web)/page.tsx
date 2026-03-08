@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRouter } from 'next/navigation'
 import {
   ArrowRight,
   BookOpenCheck,
@@ -19,7 +19,11 @@ const PROCESS_STEPS = [
 ]
 
 export default function HomePage() {
-  const [sessionId] = useState(() => crypto.randomUUID())
+  const router = useRouter()
+
+  function handleStart() {
+    router.push(`/thesis/${crypto.randomUUID()}`)
+  }
 
   return (
     <main className="relative min-h-screen overflow-hidden bg-white">
@@ -56,13 +60,13 @@ export default function HomePage() {
         </div>
 
         <div className="mt-12">
-          <a
-            href={`/thesis/${sessionId}`}
+          <button
+            onClick={handleStart}
             className="group inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 px-8 py-4 text-lg font-semibold text-white shadow-[0_16px_40px_-20px_rgba(79,70,229,0.65)] transition hover:shadow-indigo-500/30"
           >
             进入工作台
             <ArrowRight className="h-5 w-5 transition-transform group-hover:translate-x-1" />
-          </a>
+          </button>
         </div>
       </section>
     </main>
