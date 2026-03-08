@@ -1,7 +1,8 @@
-import { generateObject } from 'ai'
 import { z } from 'zod'
 import { getProvider } from '@/lib/llm/providers'
 import { llmRouter } from '@/lib/llm/router'
+import { safeGenerateObject } from '@/lib/llm/generate'
+import { LanguageModel } from 'ai'
 
 export interface TopicInput {
   direction: string
@@ -23,14 +24,45 @@ export interface TopicOutput {
 
 const TopicOutputSchema = z.object({
   candidates: z.array(z.object({
-    title: z.string(),
-    angle: z.string(),
-    feasibility: z.string(),
-    innovation: z.string(),
-  })),
-  confirmed_title: z.string(),
-  research_question: z.string(),
+    title: z.string().catch('未命名题目'),
+    angle: z.string().catch('研究角度待补充'),
+    feasibility: z.string().catch('中'),
+    innovation: z.string().catch('创新点待补充'),
+  })).catch([]),
+  confirmed_title: z.string().catch(''),
+  research_question: z.string().catch(''),
 })
+
+function buildHeuristicTopic(input: TopicInput): TopicOutput {
+  const direction = input.direction.trim() || '该研究方向'
+  const base = direction.replace(/[。！？!?\n\r]/g, ' ').trim()
+  const candidates = [
+    {
+      title: `${base}的现状与优化路径研究`,
+      angle: '聚焦现状分析与可执行改进策略',
+      feasibility: '高',
+      innovation: '结合本地场景提出可落地方案',
+    },
+    {
+      title: `基于案例比较的${base}影响因素研究`,
+      angle: '采用案例比较识别关键影响变量',
+      feasibility: '中',
+      innovation: '引入跨案例对照提升解释力',
+    },
+    {
+      title: `${base}的评价指标体系与实证分析`,
+      angle: '构建指标体系并进行小样本实证验证',
+      feasibility: '中',
+      innovation: '将规范化指标与应用场景结合',
+    },
+  ]
+
+  return {
+    candidates,
+    confirmed_title: candidates[0].title,
+    research_question: `在当前约束条件下，如何系统评估并优化“${base}”？`,
+  }
+}
 
 export class TopicAgent {
   async run(input: TopicInput): Promise<TopicOutput> {
@@ -55,13 +87,41 @@ ${input.existing_title ? `已有题目草稿：${input.existing_title}` : ''}
 2. 适合本科生水平
 3. 中文题目，符合中国高校毕业论文规范`
 
-    const { object } = await generateObject({
-      model: model as Parameters<typeof generateObject>[0]['model'],
-      schema: TopicOutputSchema,
-      prompt,
-    })
+    let object: z.infer<typeof TopicOutputSchema>
+    try {
+      object = await safeGenerateObject({
+        model: model as LanguageModel,
+        schema: TopicOutputSchema,
+        prompt,
+        maxOutputTokens: 1400,
+        timeoutMs: 12000,
+        fallbackToText: false,
+      })
+    } catch (error) {
+      console.warn('Topic agent fallback to heuristic output:', error)
+      return buildHeuristicTopic(input)
+    }
 
-    return object as TopicOutput
+    const candidates = object.candidates.length > 0
+      ? object.candidates
+      : [
+          {
+            title: `${input.direction}研究`,
+            angle: '研究角度待补充',
+            feasibility: '中',
+            innovation: '创新点待补充',
+          },
+        ]
+
+    const confirmedTitle = object.confirmed_title.trim() || candidates[0].title
+    const researchQuestion =
+      object.research_question.trim() || `围绕“${confirmedTitle}”的核心研究问题是什么？`
+
+    return {
+      candidates: candidates.slice(0, 5),
+      confirmed_title: confirmedTitle,
+      research_question: researchQuestion,
+    }
   }
 }
 

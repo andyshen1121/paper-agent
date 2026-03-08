@@ -21,10 +21,14 @@ export async function POST(req: NextRequest) {
     )
   }
 
-  const result = await expandAgent.analyze({
-    paper_text,
-    outline_chapters: outline.chapters,
-  })
-
-  return NextResponse.json(result)
+  try {
+    const result = await expandAgent.analyze({
+      paper_text,
+      outline_chapters: outline.chapters,
+    })
+    return NextResponse.json(result)
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'expand skill failed'
+    return NextResponse.json({ error: msg }, { status: 500 })
+  }
 }

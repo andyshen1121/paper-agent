@@ -1,8 +1,9 @@
-import { generateObject } from 'ai'
 import { z } from 'zod'
 import { getProvider } from '@/lib/llm/providers'
 import { llmRouter } from '@/lib/llm/router'
 import { Reference } from '@/lib/memory/session'
+import { safeGenerateObject } from '@/lib/llm/generate'
+import { LanguageModel } from 'ai'
 
 export interface OutlineSection {
   id: string
@@ -63,10 +64,12 @@ export class OutlineAgent {
 
 id格式：ch1, ch1-1, ch1-2, ch2 等`
 
-    const { object } = await generateObject({
-      model: model as Parameters<typeof generateObject>[0]['model'],
+    const object = await safeGenerateObject({
+      model: model as LanguageModel,
       schema: OutlineSchema,
       prompt,
+      maxOutputTokens: 2200,
+      timeoutMs: 20000,
     })
 
     return object as OutlineOutput

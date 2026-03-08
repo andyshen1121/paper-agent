@@ -1,0 +1,48 @@
+<svg width="1600" height="900" viewBox="0 0 1600 900" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1600" y2="900" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F8FAFC"/>
+      <stop offset="1" stop-color="#F1F5F9"/>
+    </linearGradient>
+    <linearGradient id="user" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#6366F1"/>
+      <stop offset="1" stop-color="#8B5CF6"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1600" height="900" fill="url(#bg)"/>
+
+  <rect x="40" y="40" width="270" height="820" rx="18" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="64" y="88" fill="#0F172A" font-size="24" font-family="Arial" font-weight="700">论文大纲</text>
+  <rect x="64" y="118" width="220" height="38" rx="10" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="82" y="143" fill="#475569" font-size="16" font-family="Arial">重新生成</text>
+  <g fill="#FFFFFF" stroke="#E2E8F0">
+    <rect x="64" y="180" width="220" height="70" rx="12"/>
+    <rect x="64" y="262" width="220" height="70" rx="12"/>
+    <rect x="64" y="344" width="220" height="70" rx="12"/>
+    <rect x="64" y="426" width="220" height="70" rx="12"/>
+  </g>
+
+  <rect x="330" y="40" width="860" height="820" rx="18" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <rect x="360" y="72" width="800" height="62" rx="14" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="384" y="112" fill="#0F172A" font-size="24" font-family="Arial" font-weight="700">论文题目（可内联编辑）</text>
+  <rect x="360" y="164" width="800" height="664" rx="18" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="405" y="236" fill="#334155" font-size="34" font-family="Arial" font-weight="700">第一章 绪论</text>
+  <text x="405" y="286" fill="#475569" font-size="20" font-family="Arial">Streaming paragraph with caret...</text>
+  <rect x="405" y="302" width="4" height="28" rx="2" fill="#6366F1"/>
+
+  <rect x="1210" y="40" width="350" height="820" rx="18" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <rect x="1232" y="66" width="306" height="64" rx="14" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="1252" y="106" fill="#0F172A" font-size="22" font-family="Arial" font-weight="700">规划器 Agent ✨</text>
+
+  <rect x="1232" y="164" width="230" height="64" rx="20" fill="#F1F5F9"/>
+  <text x="1250" y="202" fill="#475569" font-size="16" font-family="Arial">正在调用文献 Agent...</text>
+
+  <rect x="1300" y="250" width="238" height="72" rx="20" fill="url(#user)"/>
+  <text x="1320" y="292" fill="white" font-size="18" font-family="Arial">请先生成论文大纲</text>
+
+  <rect x="1232" y="746" width="306" height="84" rx="18" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <rect x="1248" y="764" width="232" height="48" rx="12" fill="#F8FAFC"/>
+  <text x="1266" y="794" fill="#64748B" font-size="16" font-family="Arial">输入指令...</text>
+  <rect x="1488" y="764" width="38" height="48" rx="12" fill="url(#user)"/>
+</svg>

@@ -1,8 +1,9 @@
-import { generateObject } from 'ai'
 import { z } from 'zod'
 import { getProvider } from '@/lib/llm/providers'
 import { llmRouter } from '@/lib/llm/router'
 import { ThesisContext } from '@/lib/memory/session'
+import { safeGenerateObject } from '@/lib/llm/generate'
+import { LanguageModel } from 'ai'
 
 export type SkillName = 'topic' | 'reference' | 'outline' | 'expand' | 'write' | 'export'
 export type SandboxType = 'code' | 'task'
@@ -25,14 +26,75 @@ const TaskPlanSchema = z.object({
   tasks: z.array(z.object({
     id: z.string(),
     skill: z.enum(['topic', 'reference', 'outline', 'expand', 'write', 'export']),
-    input: z.record(z.unknown()),
+    input: z.record(z.string(), z.unknown()),
     dependsOn: z.array(z.string()),
     sandbox: z.enum(['code', 'task']),
   }))
 })
 
 export class PlannerAgent {
+  private shouldUseFastPath(userMessage: string): boolean {
+    const message = userMessage.toLowerCase()
+    return /你是什么模型|什么模型|哪个模型|who are you|what model|你是谁|帮助|help|导出|export|docx|markdown|扩写|小论文|pdf|paper|文献|reference|semantic scholar|crossref|大纲|框架|outline|章节结构|写|正文|章节|生成内容|write|draft/.test(
+      message
+    )
+  }
+
+  private buildRuleBasedPlan(userMessage: string, context: ThesisContext): TaskPlan {
+    const message = userMessage.toLowerCase()
+
+    // Non-workflow/meta questions should not crash planner.
+    if (
+      /你是什么模型|什么模型|哪个模型|who are you|what model|你是谁|帮助|help/.test(message)
+    ) {
+      return { intent: 'topic', tasks: [] }
+    }
+
+    const createTask = (skill: SkillName, input: Record<string, unknown> = {}): AgentTask => ({
+      id: `fallback-${skill}`,
+      skill,
+      input,
+      dependsOn: [],
+      sandbox: 'task',
+    })
+
+    if (/导出|export|docx|markdown/.test(message)) {
+      return { intent: 'export', tasks: [createTask('export')] }
+    }
+
+    if (/扩写|小论文|pdf|paper/.test(message)) {
+      return { intent: 'expand', tasks: [createTask('expand')] }
+    }
+
+    if (/文献|reference|semantic scholar|crossref/.test(message)) {
+      return { intent: 'reference', tasks: [createTask('reference')] }
+    }
+
+    if (/大纲|框架|outline|章节结构/.test(message)) {
+      return { intent: 'outline', tasks: [createTask('outline')] }
+    }
+
+    if (/写|正文|章节|生成内容|write|draft/.test(message)) {
+      return { intent: 'write', tasks: [createTask('write')] }
+    }
+
+    if (!context.thesis_title) {
+      return { intent: 'topic', tasks: [createTask('topic', { direction: userMessage })] }
+    }
+
+    const outlineChapters = (context.outline as { chapters?: unknown[] }).chapters
+    if (!outlineChapters?.length) {
+      return { intent: 'outline', tasks: [createTask('outline')] }
+    }
+
+    return { intent: 'write', tasks: [createTask('write')] }
+  }
+
   async plan(userMessage: string, context: ThesisContext): Promise<TaskPlan> {
+    if (this.shouldUseFastPath(userMessage)) {
+      return this.buildRuleBasedPlan(userMessage, context)
+    }
+
     const modelId = llmRouter.getModelId('planner')
     const model = getProvider(modelId)
 
@@ -61,23 +123,37 @@ Rules:
 - Keep tasks minimal (YAGNI)`
 
     try {
-      const { object } = await generateObject({
-        model: model as Parameters<typeof generateObject>[0]['model'],
+      const object = await safeGenerateObject({
+        model: model as LanguageModel,
         schema: TaskPlanSchema,
         system: systemPrompt,
         prompt: userMessage,
+        maxOutputTokens: 600,
+        timeoutMs: 12000,
+        fallbackToText: false,
       })
       return object as TaskPlan
-    } catch {
+    } catch (primaryError) {
       const fallbackId = llmRouter.getFallbackModelId('planner')
       const fallbackModel = getProvider(fallbackId)
-      const { object } = await generateObject({
-        model: fallbackModel as Parameters<typeof generateObject>[0]['model'],
-        schema: TaskPlanSchema,
-        system: systemPrompt,
-        prompt: userMessage,
-      })
-      return object as TaskPlan
+      try {
+        const object = await safeGenerateObject({
+          model: fallbackModel as LanguageModel,
+          schema: TaskPlanSchema,
+          system: systemPrompt,
+          prompt: userMessage,
+          maxOutputTokens: 600,
+          timeoutMs: 12000,
+          fallbackToText: false,
+        })
+        return object as TaskPlan
+      } catch (fallbackError) {
+        console.error('Planner structured generation failed, fallback to rule-based plan.', {
+          primaryError: primaryError instanceof Error ? primaryError.message : String(primaryError),
+          fallbackError: fallbackError instanceof Error ? fallbackError.message : String(fallbackError),
+        })
+        return this.buildRuleBasedPlan(userMessage, context)
+      }
     }
   }
 }

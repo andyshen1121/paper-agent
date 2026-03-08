@@ -1,8 +1,9 @@
-import { generateObject } from 'ai'
 import { z } from 'zod'
 import { getProvider } from '@/lib/llm/providers'
 import { llmRouter } from '@/lib/llm/router'
 import { Reference } from '@/lib/memory/session'
+import { safeGenerateObject } from '@/lib/llm/generate'
+import { LanguageModel } from 'ai'
 
 export interface ReferenceInput {
   thesis_title: string
@@ -58,9 +59,11 @@ export class ReferenceAgent {
 
     const [apiRefs, llmResult] = await Promise.allSettled([
       searchSemanticScholar(input.thesis_title),
-      generateObject({
-        model: model as Parameters<typeof generateObject>[0]['model'],
+      safeGenerateObject({
+        model: model as LanguageModel,
         schema: LLMRefSchema,
+        maxOutputTokens: 1200,
+        timeoutMs: 15000,
         prompt: `论文题目：${input.thesis_title}
 研究问题：${input.research_question}
 
@@ -75,7 +78,10 @@ export class ReferenceAgent {
       ...(input.uploaded_refs ?? []),
     ]
 
-    const llmData = llmResult.status === 'fulfilled' ? llmResult.value.object : { chinese_directions: [], bibtex_suggestions: [] }
+    const llmData =
+      llmResult.status === 'fulfilled'
+        ? llmResult.value
+        : { chinese_directions: [], bibtex_suggestions: [] }
 
     return {
       references,

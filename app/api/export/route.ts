@@ -22,7 +22,7 @@ export async function POST(req: NextRequest) {
 
   if (format === 'docx') {
     const buffer = await buildDocxBuffer(thesis)
-    return new NextResponse(buffer, {
+    return new NextResponse(new Uint8Array(buffer), {
       headers: {
         'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         'Content-Disposition': `attachment; filename="${encodeURIComponent(thesis.title)}.docx"`,

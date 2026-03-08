@@ -28,7 +28,7 @@ npx vitest run lib/agents/planner.test.ts -t "test name"
   → PlannerAgent.plan() 用 generateObject 输出 TaskPlan（DAG）
   → 按依赖顺序调度，sandboxPool.run() 并行执行各任务
   → POST /api/skills/{skill} 分发给对应 Skill Agent
-  → SSE 流式推送到前端（write skill 用 streamText）
+  → SSE 流式推送到前端（write skill 用 `toUIMessageStreamResponse()`）
   → POST /api/export 生成 .docx 或 Markdown
 ```
 
@@ -61,7 +61,23 @@ npx vitest run lib/agents/planner.test.ts -t "test name"
 
 ### 前端结构
 
-`app/(web)/thesis/[id]/page.tsx` 是**异步**服务端组件，必须 `await params`（Next.js 15+ 的 breaking change）。三栏布局：`OutlinePanel`（左）、`EditorPanel`（中）、`ChatPanel`（右），均为 `'use client'` 组件，通过 `sessionId` prop 访问各自的 API。
+`app/(web)/thesis/[id]/page.tsx` 是**异步**服务端组件，必须 `await params`（Next.js 15+ 的 breaking change）。
+
+前端采用 `WorkspaceShell` 统一编排三栏状态：
+
+- `WorkspaceShell.tsx`：会话级状态（题目/大纲/章节内容/进度/消息/执行链）
+- `OutlinePanel.tsx`：左栏大纲树 + `@dnd-kit` 拖拽排序 + 章节状态点
+- `EditorPanel.tsx`：中栏沉浸式编辑器 + 空状态入口 + 导出工具栏
+- `ChatPanel.tsx`：右栏 Agent 对话 + 执行链状态 + 附件上传
+- `types.ts`：前端共享类型定义
+
+## UI/UX 开发约定
+
+- 保持三栏沉浸式布局：左 `260px` / 中自适应 / 右 `350px`
+- 使用 `bg-slate-50` 与 `bg-white` 层次区分面板，不使用粗重分割线
+- 大纲拖拽只改前端排序，不直接修改后端 outline schema
+- `write` 流式内容在前端通过 `parseJsonEventStream + uiMessageChunkSchema` 解析 `text-delta`
+- 新增按钮/卡片优先保持圆角、轻边框、`shadow-sm` 和浅色交互动效
 
 ## 关键约束
 
@@ -69,4 +85,4 @@ npx vitest run lib/agents/planner.test.ts -t "test name"
 - **Next.js 16**：动态路由 `params` 类型为 `Promise<{id: string}>`，必须 `await`
 - **Qwen / DeepSeek** 通过 OpenAI 兼容端点接入，见 `lib/llm/providers.ts`
 - 测试文件与源文件同目录（`*.test.ts`），使用 vitest，路径别名 `@` 指向仓库根目录
-- `write` skill 的 `/api/skills/write/route.ts` 返回 `result.toDataStreamResponse()`，是唯一 SSE 流式路由
+- `write` skill 的 `/api/skills/write/route.ts` 返回 `result.toUIMessageStreamResponse()`，是唯一 SSE 流式路由

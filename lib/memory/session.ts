@@ -42,22 +42,34 @@ export class SessionManager {
   }
 
   async set(field: string, value: unknown): Promise<void> {
-    const serialized = typeof value === 'string' ? value : JSON.stringify(value)
-    await this.redis.hset(this.key, { [field]: serialized })
-    await this.redis.expire(this.key, SESSION_TTL)
+    try {
+      const serialized = typeof value === 'string' ? value : JSON.stringify(value)
+      await this.redis.hset(this.key, { [field]: serialized })
+      await this.redis.expire(this.key, SESSION_TTL)
+    } catch {
+      // Redis unavailable in local dev — skip persistence
+    }
   }
 
   async addMessage(message: Message): Promise<void> {
-    const raw = await this.redis.hgetall(this.key) as Record<string, string> | null
-    const messages: Message[] = raw?.messages ? JSON.parse(raw.messages) : []
-    messages.push(message)
-    const trimmed = messages.slice(-MAX_MESSAGES)
-    await this.set('messages', trimmed)
+    try {
+      const raw = await this.redis.hgetall(this.key) as Record<string, string> | null
+      const messages: Message[] = raw?.messages ? JSON.parse(raw.messages) : []
+      messages.push(message)
+      const trimmed = messages.slice(-MAX_MESSAGES)
+      await this.set('messages', trimmed)
+    } catch {
+      // Redis unavailable in local dev — skip persistence
+    }
   }
 
   async getContext(): Promise<ThesisContext> {
-    const raw = (await this.redis.hgetall(this.key) ?? {}) as Record<string, string>
-    return this.buildContext(raw)
+    try {
+      const raw = (await this.redis.hgetall(this.key) ?? {}) as Record<string, string>
+      return this.buildContext(raw)
+    } catch {
+      return this.buildContext({})
+    }
   }
 
   buildContext(raw: Record<string, string>): ThesisContext {

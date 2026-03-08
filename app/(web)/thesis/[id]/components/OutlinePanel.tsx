@@ -1,84 +1,179 @@
 'use client'
 
-import { useState } from 'react'
+import { CSS } from '@dnd-kit/utilities'
+import {
+  DndContext,
+  DragEndEvent,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+} from '@dnd-kit/core'
+import {
+  SortableContext,
+  arrayMove,
+  verticalListSortingStrategy,
+  useSortable,
+} from '@dnd-kit/sortable'
+import { motion } from 'framer-motion'
+import { RefreshCw } from 'lucide-react'
+import { NodeProgress, OutlineSection } from './types'
 
-interface OutlineSection {
-  id: string
-  title: string
-  level: number
-  notes: string
-  sections: OutlineSection[]
+interface OutlinePanelProps {
+  chapters: OutlineSection[]
+  progress: Record<string, NodeProgress>
+  loading: boolean
+  onRegenerate: () => Promise<void> | void
+  onReorder: (chapters: OutlineSection[]) => void
 }
 
-export default function OutlinePanel({ sessionId }: { sessionId: string }) {
-  const [chapters, setChapters] = useState<OutlineSection[]>([])
-  const [loading, setLoading] = useState(false)
-  const [activeId, setActiveId] = useState<string | null>(null)
-
-  async function generateOutline() {
-    setLoading(true)
-    try {
-      const res = await fetch('/api/skills/outline', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId }),
-      })
-      const data = await res.json()
-      setChapters(data.chapters ?? [])
-    } finally {
-      setLoading(false)
-    }
+function StatusBadge({ status }: { status: NodeProgress | undefined }) {
+  if (status === 'generating') {
+    return <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse" aria-label="生成中" />
   }
+  if (status === 'done') {
+    return <span className="h-2 w-2 rounded-full bg-emerald-500" aria-label="已完成" />
+  }
+  if (status === 'error') {
+    return <span className="h-2 w-2 rounded-full bg-rose-500" aria-label="失败" />
+  }
+  return <span className="h-2 w-2 rounded-full bg-slate-300" aria-label="等待中" />
+}
 
-  function renderSection(section: OutlineSection, depth = 0) {
-    const isActive = activeId === section.id
-    return (
-      <div key={section.id}>
-        <div
-          onClick={() => setActiveId(isActive ? null : section.id)}
-          style={{ paddingLeft: `${depth * 12 + 8}px` }}
-          className={`py-1.5 pr-2 text-sm cursor-pointer rounded flex items-start gap-1 group transition-colors ${
-            isActive ? 'bg-blue-50 text-blue-700' : 'text-gray-700 hover:bg-gray-100'
-          }`}
-        >
-          <span className="mt-0.5 text-xs text-gray-400">{section.id}</span>
-          <span className="flex-1 leading-snug">{section.title}</span>
+function DragHandle() {
+  return (
+    <span className="inline-grid grid-cols-2 gap-[2px] text-slate-300 transition group-hover:text-slate-400">
+      {Array.from({ length: 6 }).map((_, index) => (
+        <span key={index} className="h-[3px] w-[3px] rounded-full bg-current" />
+      ))}
+    </span>
+  )
+}
+
+function ChildSection({ section, progress, depth }: { section: OutlineSection; progress: Record<string, NodeProgress>; depth: number }) {
+  return (
+    <div className="space-y-1">
+      <div
+        className="group flex items-start gap-2 rounded-xl px-2 py-1.5 text-[13px] text-slate-600 transition hover:bg-white"
+        style={{ paddingLeft: `${depth * 12 + 8}px` }}
+      >
+        <DragHandle />
+        <StatusBadge status={progress[section.id]} />
+        <div className="min-w-0 flex-1">
+          <p className="truncate leading-5">{section.title}</p>
         </div>
-        {isActive && section.notes && (
-          <div
-            style={{ paddingLeft: `${depth * 12 + 20}px` }}
-            className="py-1 pr-2 text-xs text-gray-500 italic"
-          >
-            {section.notes}
+      </div>
+
+      {section.sections.length > 0 && (
+        <div className="space-y-1">
+          {section.sections.map(child => (
+            <ChildSection key={child.id} section={child} progress={progress} depth={depth + 1} />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SortableChapter({ chapter, progress }: { chapter: OutlineSection; progress: Record<string, NodeProgress> }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: chapter.id })
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      className={isDragging ? 'opacity-60' : undefined}
+    >
+      <motion.div
+        layout
+        className="group space-y-1 rounded-2xl border border-transparent px-1 py-1 transition hover:border-slate-200 hover:bg-white/80"
+      >
+        <div
+          className="flex items-start gap-2 rounded-xl px-2 py-2 text-[13px] text-slate-700"
+          {...attributes}
+          {...listeners}
+        >
+          <DragHandle />
+          <StatusBadge status={progress[chapter.id]} />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-medium leading-5">{chapter.title}</p>
+            {chapter.notes ? <p className="mt-0.5 line-clamp-2 text-xs text-slate-400">{chapter.notes}</p> : null}
+          </div>
+        </div>
+
+        {chapter.sections.length > 0 && (
+          <div className="space-y-1 pb-1">
+            {chapter.sections.map(section => (
+              <ChildSection key={section.id} section={section} progress={progress} depth={1} />
+            ))}
           </div>
         )}
-        {section.sections.map(s => renderSection(s, depth + 1))}
-      </div>
-    )
+      </motion.div>
+    </div>
+  )
+}
+
+export default function OutlinePanel({ chapters, progress, loading, onRegenerate, onReorder }: OutlinePanelProps) {
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event
+    if (!over || active.id === over.id) {
+      return
+    }
+
+    const oldIndex = chapters.findIndex(chapter => chapter.id === active.id)
+    const newIndex = chapters.findIndex(chapter => chapter.id === over.id)
+    if (oldIndex < 0 || newIndex < 0) {
+      return
+    }
+
+    onReorder(arrayMove(chapters, oldIndex, newIndex))
   }
 
   return (
-    <div className="h-full flex flex-col">
-      <div className="p-4 border-b flex items-center justify-between">
-        <span className="font-semibold text-gray-700 text-sm">论文大纲</span>
+    <div className="flex h-full flex-col">
+      <div className="flex items-center justify-between border-b border-slate-200/80 px-4 py-3">
+        <h2 className="text-sm font-semibold text-slate-700">论文大纲</h2>
         <button
-          onClick={generateOutline}
+          onClick={onRegenerate}
           disabled={loading}
-          className="text-xs text-blue-600 hover:underline disabled:opacity-40"
+          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-slate-500 transition hover:bg-white hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {loading ? '生成中...' : '生成大纲'}
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          重新生成
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto py-2">
+      <div className="flex-1 overflow-y-auto px-3 py-3">
         {chapters.length === 0 ? (
-          <div className="p-4 text-center">
-            <p className="text-xs text-gray-400">确定论文主题后</p>
-            <p className="text-xs text-gray-400">点击「生成大纲」</p>
+          <div className="rounded-2xl border border-dashed border-slate-200 bg-white/60 p-4 text-center text-xs leading-6 text-slate-400">
+            <p>还没有章节结构</p>
+            <p>在右侧输入研究方向后点击“重新生成”</p>
           </div>
         ) : (
-          chapters.map(ch => renderSection(ch))
+          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+            <SortableContext items={chapters.map(chapter => chapter.id)} strategy={verticalListSortingStrategy}>
+              <div className="space-y-2">
+                {chapters.map(chapter => (
+                  <SortableChapter key={chapter.id} chapter={chapter} progress={progress} />
+                ))}
+              </div>
+            </SortableContext>
+          </DndContext>
         )}
+      </div>
+
+      <div className="border-t border-slate-200/80 px-4 py-3 text-xs text-slate-400">
+        <span className="mr-2 inline-flex items-center gap-1">
+          <span className="h-2 w-2 rounded-full bg-slate-300" />等待
+        </span>
+        <span className="mr-2 inline-flex items-center gap-1">
+          <span className="h-2 w-2 rounded-full bg-amber-500" />生成中
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="h-2 w-2 rounded-full bg-emerald-500" />已完成
+        </span>
       </div>
     </div>
   )

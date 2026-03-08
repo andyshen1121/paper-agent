@@ -22,6 +22,33 @@
 | **小论文扩写** | 解析用户自写的英文小论文，映射到大纲各章节，翻译并扩展为完整中文毕业论文 |
 | **内容填充** | 按章节并行生成中文学术正文，含引用标注，风格前后一致 |
 | **导出文档** | 支持导出 `.docx`（Word）和 Markdown 格式 |
+| **沉浸式工作台 UI** | 三栏布局（大纲/编辑器/Agent），支持拖拽排序、流式打字效果、执行链状态可视化 |
+
+---
+
+## 最新 UI/UX 升级（2026-03-08）
+
+前端已重构为现代 SaaS 设计语言（Notion / Linear / Cursor 风格）：
+
+- **首页重做**：Mesh 渐变背景、流程步骤卡、渐变 CTA（“进入工作台”）和悬浮箭头微交互
+- **工作台重构**：`h-screen` 三栏沉浸式布局，面板通过浅色层次区分（`bg-slate-50` / `bg-white`）
+- **大纲面板**：`@dnd-kit` 拖拽排序、drag handle、章节生成状态点（等待/生成中/完成/失败）
+- **编辑器**：题目内联编辑、A4 风格排版、`prose` 中文排版优化、SSE 打字光标与段落高亮淡出动画
+- **空状态升级**：支持「从零开始」选题入口 + 「小论文扩写」拖拽上传 PDF/TXT
+- **Agent 面板**：磨砂玻璃头部、执行链状态栏（任务/沙箱）、渐变用户气泡、附件上传按钮
+- **流式协议升级**：`write` 路由使用 `toUIMessageStreamResponse()`，前端按 UI Message SSE 增量渲染
+
+### 界面预览
+
+> 以下为仓库内置示意图（可直接在 GitHub 渲染）。若需真实产品截图，可替换同路径文件。
+
+#### 首页（Landing）
+
+![Landing Preview](public/screenshots/landing-preview.svg)
+
+#### 三栏工作台（Workspace）
+
+![Workspace Preview](public/screenshots/workspace-preview.svg)
 
 ---
 
@@ -102,6 +129,7 @@ Upstash Redis Hash: session:{sessionId}
 | 层级 | 技术选型 |
 |------|---------|
 | 前端框架 | Next.js 16 + TailwindCSS（App Router） |
+| 前端交互 | Framer Motion + Lucide React + @dnd-kit + Tailwind Typography |
 | 后端 | Next.js Route Handlers（统一 Vercel 部署） |
 | LLM 调用 | Vercel AI SDK（多 Provider 统一封装，支持 streaming） |
 | 代码沙箱 | Vercel Sandbox（Firecracker microVM） |
@@ -125,9 +153,11 @@ paper-agent/
 │   │   └── thesis/[id]/                # 论文编辑器页面（三栏布局）
 │   │       ├── page.tsx
 │   │       └── components/
-│   │           ├── ChatPanel.tsx       # AI 对话面板
-│   │           ├── OutlinePanel.tsx    # 大纲面板
-│   │           └── EditorPanel.tsx     # 编辑器 + 导出按钮
+│   │           ├── WorkspaceShell.tsx  # 三栏状态编排（共享状态/任务流）
+│   │           ├── ChatPanel.tsx       # Agent 对话面板 + 执行链状态
+│   │           ├── OutlinePanel.tsx    # 大纲面板 + 拖拽排序 + 进度点
+│   │           ├── EditorPanel.tsx     # 沉浸式编辑器 + 空状态入口
+│   │           └── types.ts            # 前端共享类型
 │   └── api/
 │       ├── planner/route.ts            # 规划器 Agent 入口
 │       ├── skills/

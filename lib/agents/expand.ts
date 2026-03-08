@@ -1,8 +1,9 @@
-import { generateObject } from 'ai'
 import { z } from 'zod'
 import { getProvider } from '@/lib/llm/providers'
 import { llmRouter } from '@/lib/llm/router'
 import { OutlineSection } from './outline'
+import { safeGenerateObject } from '@/lib/llm/generate'
+import { LanguageModel } from 'ai'
 
 export interface ExpandAnalysisInput {
   paper_text: string
@@ -65,10 +66,12 @@ ${outlineStr}
 
 content_from_paper 填写该章节可从小论文哪部分扩展的描述`
 
-    const { object } = await generateObject({
-      model: model as Parameters<typeof generateObject>[0]['model'],
+    const object = await safeGenerateObject({
+      model: model as LanguageModel,
       schema: ExpandAnalysisSchema,
       prompt,
+      maxOutputTokens: 2000,
+      timeoutMs: 20000,
     })
 
     return object as ExpandAnalysis

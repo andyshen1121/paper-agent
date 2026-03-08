@@ -8,10 +8,10 @@ export interface ModelConfig {
 export type RoutingTable = Record<TaskType, ModelConfig>
 
 export const defaultRoutingTable: RoutingTable = {
-  planner:   { primary: 'claude-sonnet-4-6',  fallback: 'gpt-4o' },
-  topic:     { primary: 'claude-sonnet-4-6',  fallback: 'gpt-4o' },
-  reference: { primary: 'gemini-2.0-flash',   fallback: 'claude-sonnet-4-6' },
-  outline:   { primary: 'claude-sonnet-4-6',  fallback: 'qwen-max' },
-  expand:    { primary: 'claude-sonnet-4-6',  fallback: 'gpt-4o' },
-  write:     { primary: 'qwen-max',           fallback: 'deepseek-chat' },
+  planner:   { primary: 'MiniMax-M2.5-highspeed', fallback: 'MiniMax-M2.5' },
+  topic:     { primary: 'MiniMax-M2.5-highspeed', fallback: 'MiniMax-M2.5' },
+  reference: { primary: 'MiniMax-M2.5-highspeed', fallback: 'MiniMax-M2.5' },
+  outline:   { primary: 'MiniMax-M2.5-highspeed', fallback: 'MiniMax-M2.5' },
+  expand:    { primary: 'MiniMax-M2.5-highspeed', fallback: 'MiniMax-M2.5' },
+  write:     { primary: 'MiniMax-M2.5-highspeed', fallback: 'MiniMax-M2.5' },
 }

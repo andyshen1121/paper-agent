@@ -28,6 +28,7 @@ export class WriteAgent {
 
     const result = streamText({
       model: model as Parameters<typeof streamText>[0]['model'],
+      temperature: 1,
       prompt: `请为以下章节撰写正文内容：
 
 论文题目：${input.thesis_title}
@@ -60,6 +61,7 @@ ${input.previous_sections ? `前文摘要：\n${input.previous_sections}` : ''}
 
     return streamText({
       model: model as Parameters<typeof streamText>[0]['model'],
+      temperature: 1,
       prompt: `请为章节"${input.section_title}"撰写正文。写作要点：${input.notes}${refList ? `\n参考文献：${refList}` : ''}`,
     })
   }
