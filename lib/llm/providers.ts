@@ -39,6 +39,13 @@ const minimaxCompatFetch: typeof fetch = async (input, init) => {
   }
 }
 
+// 阿里云 Coding Plan — 统一接入 qwen3/glm/kimi/MiniMax
+const codingPlan = createOpenAI({
+  baseURL: 'https://coding.dashscope.aliyuncs.com/v1',
+  apiKey: process.env.ALIYUN_CODING_API_KEY,
+})
+
+// 标准 DashScope（旧 Qwen 模型，保留兼容）
 const qwen = createOpenAI({
   baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
   apiKey: process.env.QWEN_API_KEY,
@@ -56,12 +63,17 @@ const minimax = createOpenAI({
 })
 
 export function getProvider(modelId: string) {
-  if (modelId.startsWith('claude'))   return anthropic(modelId)
-  if (modelId.startsWith('gemini'))   return google(modelId)
-  if (modelId.startsWith('gpt'))      return openai(modelId)
-  if (modelId.startsWith('qwen'))     return qwen(modelId)
-  if (modelId.startsWith('deepseek')) return deepseek(modelId)
-  // MiniMax OpenAI-compatible API aligns best with /chat/completions.
-  if (modelId.startsWith('MiniMax'))  return minimax.chat(modelId)
+  if (modelId.startsWith('claude'))    return anthropic(modelId)
+  if (modelId.startsWith('gemini'))    return google(modelId)
+  if (modelId.startsWith('gpt'))       return openai(modelId)
+  if (modelId.startsWith('deepseek'))  return deepseek(modelId)
+  // 阿里云 Coding Plan 模型（qwen3/glm/kimi 统一走 coding endpoint）
+  if (modelId.startsWith('qwen3'))     return codingPlan(modelId)
+  if (modelId.startsWith('glm'))       return codingPlan(modelId)
+  if (modelId.startsWith('kimi'))      return codingPlan(modelId)
+  // 旧 qwen 模型走标准 DashScope
+  if (modelId.startsWith('qwen'))      return qwen(modelId)
+  // MiniMax 直连（有 thinking 问题，通过 safeGenerateObject 处理）
+  if (modelId.startsWith('MiniMax'))   return minimax.chat(modelId)
   return anthropic('claude-sonnet-4-6')
 }
