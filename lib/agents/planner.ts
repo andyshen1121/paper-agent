@@ -1,11 +1,8 @@
 import { z } from 'zod'
-import { getProvider } from '@/lib/llm/providers'
 import { llmRouter } from '@/lib/llm/router'
 import { ThesisContext } from '@/lib/memory/session'
-import { safeGenerateObject } from '@/lib/llm/generate'
-import { LanguageModel } from 'ai'
 
-export type SkillName = 'topic' | 'reference' | 'outline' | 'expand' | 'write' | 'export'
+export type SkillName = 'topic' | 'reference' | 'outline' | 'expand' | 'write' | 'export' | 'chat'
 export type SandboxType = 'code' | 'task'
 
 export interface AgentTask {
@@ -22,10 +19,10 @@ export interface TaskPlan {
 }
 
 const TaskPlanSchema = z.object({
-  intent: z.enum(['topic', 'reference', 'outline', 'expand', 'write', 'export']),
+  intent: z.enum(['topic', 'reference', 'outline', 'expand', 'write', 'export', 'chat']),
   tasks: z.array(z.object({
     id: z.string(),
-    skill: z.enum(['topic', 'reference', 'outline', 'expand', 'write', 'export']),
+    skill: z.enum(['topic', 'reference', 'outline', 'expand', 'write', 'export', 'chat']),
     input: z.record(z.string(), z.unknown()),
     dependsOn: z.array(z.string()),
     sandbox: z.enum(['code', 'task']),
@@ -33,22 +30,16 @@ const TaskPlanSchema = z.object({
 })
 
 export class PlannerAgent {
+  /**
+   * Fast path 仅处理无歧义的元问题和导出，其他全部走 LLM 路由
+   */
   private shouldUseFastPath(userMessage: string): boolean {
     const message = userMessage.toLowerCase()
-    return /你是什么模型|什么模型|哪个模型|who are you|what model|你是谁|帮助|help|导出|export|docx|markdown|扩写|小论文|pdf|paper|文献|reference|semantic scholar|crossref|大纲|框架|outline|章节结构|写|正文|章节|生成内容|write|draft/.test(
-      message
-    )
+    return /你是什么模型|什么模型|哪个模型|who are you|what model|你是谁|帮助|help|导出|export|docx/.test(message)
   }
 
-  private buildRuleBasedPlan(userMessage: string, context: ThesisContext): TaskPlan {
+  private buildRuleBasedPlan(userMessage: string): TaskPlan {
     const message = userMessage.toLowerCase()
-
-    // Non-workflow/meta questions should not crash planner.
-    if (
-      /你是什么模型|什么模型|哪个模型|who are you|what model|你是谁|帮助|help/.test(message)
-    ) {
-      return { intent: 'topic', tasks: [] }
-    }
 
     const createTask = (skill: SkillName, input: Record<string, unknown> = {}): AgentTask => ({
       id: `fallback-${skill}`,
@@ -58,103 +49,125 @@ export class PlannerAgent {
       sandbox: 'task',
     })
 
-    if (/导出|export|docx|markdown/.test(message)) {
+    if (/你是什么模型|什么模型|哪个模型|who are you|what model|你是谁|帮助|help/.test(message)) {
+      return { intent: 'chat', tasks: [createTask('chat', { message: userMessage })] }
+    }
+
+    if (/导出|export|docx/.test(message)) {
       return { intent: 'export', tasks: [createTask('export')] }
     }
 
-    if (/扩写|小论文|pdf|paper/.test(message)) {
-      return { intent: 'expand', tasks: [createTask('expand')] }
+    return { intent: 'chat', tasks: [createTask('chat', { message: userMessage })] }
+  }
+
+  private buildSystemPrompt(context: ThesisContext): string {
+    // 构建大纲摘要（包含小节 id 和标题，方便 LLM 匹配 section_id）
+    let outlineInfo = 'NOT SET'
+    const chapters = (context.outline as { chapters?: Array<{ id: string; title: string; sections?: Array<{ id: string; title: string }> }> }).chapters
+    if (chapters?.length) {
+      const lines: string[] = []
+      for (const ch of chapters) {
+        lines.push(`${ch.id}: ${ch.title}`)
+        if (ch.sections?.length) {
+          for (const sec of ch.sections) {
+            lines.push(`  ${sec.id}: ${sec.title}`)
+          }
+        }
+      }
+      outlineInfo = lines.join('\n')
     }
 
-    if (/文献|reference|semantic scholar|crossref/.test(message)) {
-      return { intent: 'reference', tasks: [createTask('reference')] }
-    }
+    return `你是一个中国本科毕业论文写作的规划器（Planner）。
+根据用户消息和当前论文上下文，判断用户意图并分解为任务。
 
-    if (/大纲|框架|outline|章节结构/.test(message)) {
-      return { intent: 'outline', tasks: [createTask('outline')] }
-    }
+可用技能（skill）：
+- topic: 确定论文题目和研究问题（选题、推荐题目、确定研究方向）
+- reference: 收集学术参考文献（文献检索、参考文献推荐）
+- outline: 生成章节大纲框架（大纲、框架、章节结构）
+- write: 为具体章节生成正文内容（写正文、生成某章某节的内容）
+- expand: 将英文小论文扩展为完整中文毕业论文（小论文扩写）
+- export: 导出论文为 docx/pdf
+- chat: 兜底对话（闲聊、提问、格式疑问、写作建议等不属于上述技能的任何内容）
 
-    if (/写|正文|章节|生成内容|write|draft/.test(message)) {
-      return { intent: 'write', tasks: [createTask('write')] }
-    }
+当前论文上下文：
+- 论文题目：${context.thesis_title || '【未设定】'}
+- 研究问题：${context.research_question || '【未设定】'}
+- 大纲章节：
+${outlineInfo}
+- 参考文献数量：${context.references.length}
+- 写作进度：${JSON.stringify(context.progress)}
 
-    if (!context.thesis_title) {
-      return { intent: 'topic', tasks: [createTask('topic', { direction: userMessage })] }
-    }
+意图判断规则（严格遵守）：
+1. 用户提到"研究方向/选题/推荐题目/确定题目/帮我选题" → intent=topic
+2. 用户提到"大纲/框架/章节结构/生成大纲" → intent=outline
+3. 用户提到"生成/写" + 具体章节名（绪论/背景/结论/综述/方法/分析/展望/文献综述）→ intent=write
+4. 用户提到"文献/参考文献/检索/搜索文献" → intent=reference，input 必须填 {"query":"用户提到的研究方向或关键词"}
+5. 用户提到"小论文/扩写/paper/英文论文" → intent=expand
+6. 论文题目为【未设定】且用户描述研究方向 → intent=topic
+7. 大纲为 NOT SET 且用户要生成具体章节内容 → intent=outline（需先有大纲）
+8. 以上规则都不匹配时 → intent=chat，input={"message":"用户原始消息"}（兜底对话）
 
-    const outlineChapters = (context.outline as { chapters?: unknown[] }).chapters
-    if (!outlineChapters?.length) {
-      return { intent: 'outline', tasks: [createTask('outline')] }
-    }
+write 技能的 input 规则（严格遵守）：
+- 用户要求生成某个具体章节时，必须在 input 中填写 "section_id"，值为上面大纲中对应的 id
+- 例如用户说"生成绪论的研究背景"，匹配大纲中的 "ch1-1"，则 input={"section_id":"ch1-1"}
+- 如果用户说"生成第一章"（整章），为该章下每个小节各创建一个 write task，每个 task 的 section_id 不同
+- 如果用户说"生成全文/生成所有正文"，不填 section_id（空 input），系统会自动生成所有未完成章节
 
-    return { intent: 'write', tasks: [createTask('write')] }
+请输出 JSON，格式：{"intent":"skill名","tasks":[{"id":"t1","skill":"write","input":{"section_id":"ch1-1"},"dependsOn":[],"sandbox":"task"}]}`
   }
 
   async plan(userMessage: string, context: ThesisContext): Promise<TaskPlan> {
     if (this.shouldUseFastPath(userMessage)) {
-      return this.buildRuleBasedPlan(userMessage, context)
+      return this.buildRuleBasedPlan(userMessage)
     }
 
-    const modelId = llmRouter.getModelId('planner')
-    const model = getProvider(modelId)
+    const apiKey = process.env.ALIYUN_CODING_API_KEY
+    const baseURL = 'https://coding.dashscope.aliyuncs.com/v1'
+    const primaryModelId = llmRouter.getModelId('planner')
+    const fallbackModelId = llmRouter.getFallbackModelId('planner')
+    const systemPrompt = this.buildSystemPrompt(context)
 
-    const systemPrompt = `You are a thesis writing planner for Chinese undergraduate students.
-Given the user's message and current thesis context, decompose the request into a DAG of tasks.
-
-Available skills:
-- topic: determine thesis title and research question
-- reference: collect academic references
-- outline: generate chapter structure
-- expand: expand small English paper into full Chinese thesis
-- write: generate content for a specific chapter
-- export: export thesis to docx/pdf
-
-Current context:
-- Thesis title: ${context.thesis_title || 'not set'}
-- Research question: ${context.research_question || 'not set'}
-- Outline chapters: ${Object.keys(context.outline).length > 0 ? 'set' : 'not set'}
-- References count: ${context.references.length}
-- Progress: ${JSON.stringify(context.progress)}
-
-Rules:
-- dependsOn must reference task ids in the same plan
-- Tasks with empty dependsOn run in parallel immediately
-- sandbox "code" for data analysis execution, "task" for all others
-- Keep tasks minimal (YAGNI)`
-
-    try {
-      const object = await safeGenerateObject({
-        model: model as LanguageModel,
-        schema: TaskPlanSchema,
-        system: systemPrompt,
-        prompt: userMessage,
-        maxOutputTokens: 600,
-        timeoutMs: 12000,
-        fallbackToText: false,
-      })
-      return object as TaskPlan
-    } catch (primaryError) {
-      const fallbackId = llmRouter.getFallbackModelId('planner')
-      const fallbackModel = getProvider(fallbackId)
+    for (const modelId of [primaryModelId, fallbackModelId]) {
       try {
-        const object = await safeGenerateObject({
-          model: fallbackModel as LanguageModel,
-          schema: TaskPlanSchema,
-          system: systemPrompt,
-          prompt: userMessage,
-          maxOutputTokens: 600,
-          timeoutMs: 12000,
-          fallbackToText: false,
+        const res = await fetch(`${baseURL}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: modelId,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userMessage },
+            ],
+            max_tokens: 600,
+            enable_thinking: false,
+            response_format: { type: 'json_object' },
+          }),
+          signal: AbortSignal.timeout(12000),
         })
-        return object as TaskPlan
-      } catch (fallbackError) {
-        console.error('Planner structured generation failed, fallback to rule-based plan.', {
-          primaryError: primaryError instanceof Error ? primaryError.message : String(primaryError),
-          fallbackError: fallbackError instanceof Error ? fallbackError.message : String(fallbackError),
-        })
-        return this.buildRuleBasedPlan(userMessage, context)
+
+        if (!res.ok) {
+          console.error(`[planner] ${modelId} HTTP ${res.status}`)
+          continue
+        }
+
+        const data = await res.json() as {
+          choices?: Array<{ message?: { content?: string } }>
+        }
+        const content = data.choices?.[0]?.message?.content
+        if (!content) continue
+
+        const parsed = JSON.parse(content)
+        return TaskPlanSchema.parse(parsed)
+      } catch (err) {
+        console.error(`[planner] ${modelId} failed:`, err instanceof Error ? err.message : err)
       }
     }
+
+    console.error('[planner] all models failed, using rule-based fallback')
+    return this.buildRuleBasedPlan(userMessage)
   }
 }
 

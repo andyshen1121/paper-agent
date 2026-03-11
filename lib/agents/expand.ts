@@ -1,9 +1,5 @@
 import { z } from 'zod'
-import { getProvider } from '@/lib/llm/providers'
-import { llmRouter } from '@/lib/llm/router'
 import { OutlineSection } from './outline'
-import { safeGenerateObject } from '@/lib/llm/generate'
-import { LanguageModel } from 'ai'
 
 export interface ExpandAnalysisInput {
   paper_text: string
@@ -42,16 +38,12 @@ const ExpandAnalysisSchema = z.object({
   })),
 })
 
-export class ExpandAgent {
-  async analyze(input: ExpandAnalysisInput): Promise<ExpandAnalysis> {
-    const modelId = llmRouter.getModelId('expand')
-    const model = getProvider(modelId)
+export function buildExpandPrompt(input: ExpandAnalysisInput): string {
+  const outlineStr = input.outline_chapters
+    .map(c => `${c.id}: ${c.title} (${c.notes})`)
+    .join('\n')
 
-    const outlineStr = input.outline_chapters
-      .map(c => `${c.id}: ${c.title} (${c.notes})`)
-      .join('\n')
-
-    const prompt = `以下是用户自己写的英文小论文内容：
+  return `以下是用户自己写的英文小论文内容：
 
 ${input.paper_text.slice(0, 8000)}
 
@@ -64,18 +56,22 @@ ${outlineStr}
 3. 标记哪些章节需要新写（gap: true），哪些可从小论文扩展（gap: false）
 4. 为gap章节提供写作建议
 
-content_from_paper 填写该章节可从小论文哪部分扩展的描述`
+content_from_paper 填写该章节可从小论文哪部分扩展的描述
 
-    const object = await safeGenerateObject({
-      model: model as LanguageModel,
-      schema: ExpandAnalysisSchema,
-      prompt,
-      maxOutputTokens: 2000,
-      timeoutMs: 20000,
-    })
-
-    return object as ExpandAnalysis
-  }
+请以 JSON 格式输出。`
 }
 
-export const expandAgent = new ExpandAgent()
+/** Parse the raw LLM text output into a validated ExpandAnalysis */
+export function parseExpandResult(text: string): ExpandAnalysis {
+  const stripped = text.replace(/<think>[\s\S]*?<\/think>/g, '').trim()
+  const fenced = stripped.match(/```(?:json)?\s*([\s\S]*?)\s*```/i)
+  const jsonStr = fenced?.[1]?.trim() ?? stripped.match(/\{[\s\S]*\}/)?.[0] ?? stripped
+
+  const parsed = JSON.parse(jsonStr)
+  return ExpandAnalysisSchema.parse(parsed) as ExpandAnalysis
+}
+
+export const expandAgent = {
+  buildPrompt: buildExpandPrompt,
+  parseResult: parseExpandResult,
+}

@@ -1,4 +1,5 @@
-import { Redis } from '@upstash/redis'
+import { Redis as UpstashRedis } from '@upstash/redis'
+import IORedis from 'ioredis'
 
 export interface ThesisContext {
   thesis_title: string
@@ -15,6 +16,8 @@ export interface Reference {
   authors: string[]
   year: number
   source: string
+  url?: string
+  doi?: string
   bibtex?: string
   gb7714?: string
 }
@@ -28,44 +31,126 @@ export interface Message {
 const SESSION_TTL = 60 * 60 * 24 * 7 // 7 days
 const MAX_MESSAGES = 20
 
+// 统一 Redis 操作接口
+interface RedisAdapter {
+  hgetall(key: string): Promise<Record<string, string> | null>
+  hset(key: string, fields: Record<string, string>): Promise<void>
+  expire(key: string, seconds: number): Promise<void>
+  del(key: string): Promise<void>
+}
+
+// Upstash REST adapter
+class UpstashAdapter implements RedisAdapter {
+  private client: UpstashRedis
+  constructor() {
+    this.client = UpstashRedis.fromEnv({ automaticDeserialization: false, retry: { retries: 0 } })
+  }
+  async hgetall(key: string) {
+    return (await this.client.hgetall(key) as Record<string, string> | null) ?? null
+  }
+  async hset(key: string, fields: Record<string, string>) {
+    await this.client.hset(key, fields)
+  }
+  async expire(key: string, seconds: number) {
+    await this.client.expire(key, seconds)
+  }
+  async del(key: string) {
+    await this.client.del(key)
+  }
+}
+
+// Local Redis (ioredis) adapter
+class LocalRedisAdapter implements RedisAdapter {
+  private client: IORedis
+  constructor(url: string) {
+    this.client = new IORedis(url, { maxRetriesPerRequest: 2 })
+  }
+  async hgetall(key: string) {
+    const data = await this.client.hgetall(key)
+    return Object.keys(data).length > 0 ? data : null
+  }
+  async hset(key: string, fields: Record<string, string>) {
+    const args: string[] = []
+    for (const [k, v] of Object.entries(fields)) { args.push(k, v) }
+    await this.client.hset(key, ...args)
+  }
+  async expire(key: string, seconds: number) {
+    await this.client.expire(key, seconds)
+  }
+  async del(key: string) {
+    await this.client.del(key)
+  }
+}
+
+// 单例：选择可用的 Redis 连接
+let _adapter: RedisAdapter | null | undefined
+function getAdapter(): RedisAdapter | null {
+  if (_adapter !== undefined) return _adapter
+
+  // 优先本地 Redis
+  const localUrl = process.env.REDIS_URL
+  if (localUrl) {
+    _adapter = new LocalRedisAdapter(localUrl)
+    return _adapter
+  }
+
+  // 其次 Upstash REST
+  const upstashUrl = process.env.UPSTASH_REDIS_REST_URL ?? ''
+  if (upstashUrl.length > 0 && !upstashUrl.includes('placeholder')) {
+    _adapter = new UpstashAdapter()
+    return _adapter
+  }
+
+  _adapter = null
+  return null
+}
+
 export class SessionManager {
-  private redis: Redis
+  private redis: RedisAdapter | null
   private key: string
 
   constructor(sessionId: string) {
-    this.redis = Redis.fromEnv()
+    this.redis = getAdapter()
     this.key = `session:${sessionId}`
   }
 
   async get(): Promise<Partial<Record<string, string>>> {
-    return (await this.redis.hgetall(this.key)) ?? {}
+    if (!this.redis) return {}
+    try {
+      return (await this.redis.hgetall(this.key)) ?? {}
+    } catch {
+      return {}
+    }
   }
 
   async set(field: string, value: unknown): Promise<void> {
+    if (!this.redis) return
     try {
       const serialized = typeof value === 'string' ? value : JSON.stringify(value)
       await this.redis.hset(this.key, { [field]: serialized })
       await this.redis.expire(this.key, SESSION_TTL)
     } catch {
-      // Redis unavailable in local dev — skip persistence
+      // Redis unavailable — skip persistence
     }
   }
 
   async addMessage(message: Message): Promise<void> {
+    if (!this.redis) return
     try {
-      const raw = await this.redis.hgetall(this.key) as Record<string, string> | null
+      const raw = await this.redis.hgetall(this.key)
       const messages: Message[] = raw?.messages ? JSON.parse(raw.messages) : []
       messages.push(message)
       const trimmed = messages.slice(-MAX_MESSAGES)
       await this.set('messages', trimmed)
     } catch {
-      // Redis unavailable in local dev — skip persistence
+      // Redis unavailable — skip persistence
     }
   }
 
   async getContext(): Promise<ThesisContext> {
+    if (!this.redis) return this.buildContext({})
     try {
-      const raw = (await this.redis.hgetall(this.key) ?? {}) as Record<string, string>
+      const raw = (await this.redis.hgetall(this.key)) ?? {}
       return this.buildContext(raw)
     } catch {
       return this.buildContext({})
@@ -84,6 +169,7 @@ export class SessionManager {
   }
 
   async destroy(): Promise<void> {
+    if (!this.redis) return
     await this.redis.del(this.key)
   }
 }

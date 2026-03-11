@@ -19,6 +19,7 @@ export interface ChatMessage {
   id: string
   role: 'user' | 'assistant'
   content: string
+  thinking?: string
 }
 
 export interface AgentTrace {
@@ -34,7 +35,7 @@ export interface UploadedAttachment {
   summary?: string
 }
 
-export type SkillName = 'topic' | 'reference' | 'outline' | 'expand' | 'write' | 'export'
+export type SkillName = 'topic' | 'reference' | 'outline' | 'expand' | 'write' | 'export' | 'chat'
 
 export interface PlannerTask {
   id: string

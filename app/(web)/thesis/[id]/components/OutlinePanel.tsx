@@ -133,7 +133,7 @@ export default function OutlinePanel({ chapters, progress, loading, onRegenerate
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between border-b border-slate-200/80 px-4 py-3">
+      <div className="flex h-12 shrink-0 items-center justify-between border-b border-slate-200/80 px-4">
         <h2 className="text-sm font-semibold text-slate-700">论文大纲</h2>
         <button
           onClick={onRegenerate}

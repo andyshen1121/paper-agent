@@ -45,6 +45,23 @@ const codingPlan = createOpenAI({
   apiKey: process.env.ALIYUN_CODING_API_KEY,
 })
 
+// 关闭深度思考的 Coding Plan（用于 planner 等不需要推理的场景）
+const noThinkingFetch: typeof fetch = async (input, init) => {
+  if (!init?.body || typeof init.body !== 'string') return fetch(input, init)
+  try {
+    const payload = JSON.parse(init.body) as Record<string, unknown>
+    return fetch(input, { ...init, body: JSON.stringify({ ...payload, enable_thinking: false }) })
+  } catch {
+    return fetch(input, init)
+  }
+}
+
+const codingPlanNoThinking = createOpenAI({
+  baseURL: 'https://coding.dashscope.aliyuncs.com/v1',
+  apiKey: process.env.ALIYUN_CODING_API_KEY,
+  fetch: noThinkingFetch,
+})
+
 // 标准 DashScope（旧 Qwen 模型，保留兼容）
 const qwen = createOpenAI({
   baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
@@ -62,18 +79,20 @@ const minimax = createOpenAI({
   fetch: minimaxCompatFetch,
 })
 
-export function getProvider(modelId: string) {
+export function getProvider(modelId: string, options?: { enableThinking?: boolean }) {
   if (modelId.startsWith('claude'))    return anthropic(modelId)
   if (modelId.startsWith('gemini'))    return google(modelId)
   if (modelId.startsWith('gpt'))       return openai(modelId)
-  if (modelId.startsWith('deepseek'))  return deepseek(modelId)
+  // @ai-sdk/openai v3 默认走 /responses 端点，DashScope/DeepSeek 等 OpenAI 兼容端点
+  // 不支持 Responses API，必须用 .chat() 走 /chat/completions
+  if (modelId.startsWith('deepseek'))  return deepseek.chat(modelId)
   // 阿里云 Coding Plan 模型（qwen3/glm/kimi 统一走 coding endpoint）
-  if (modelId.startsWith('qwen3'))     return codingPlan(modelId)
-  if (modelId.startsWith('glm'))       return codingPlan(modelId)
-  if (modelId.startsWith('kimi'))      return codingPlan(modelId)
+  const cp = options?.enableThinking === false ? codingPlanNoThinking : codingPlan
+  if (modelId.startsWith('qwen3'))     return cp.chat(modelId)
+  if (modelId.startsWith('glm'))       return cp.chat(modelId)
+  if (modelId.startsWith('kimi'))      return cp.chat(modelId)
+  if (modelId.startsWith('MiniMax'))   return cp.chat(modelId)
   // 旧 qwen 模型走标准 DashScope
-  if (modelId.startsWith('qwen'))      return qwen(modelId)
-  // MiniMax 直连（有 thinking 问题，通过 safeGenerateObject 处理）
-  if (modelId.startsWith('MiniMax'))   return minimax.chat(modelId)
+  if (modelId.startsWith('qwen'))      return qwen.chat(modelId)
   return anthropic('claude-sonnet-4-6')
 }

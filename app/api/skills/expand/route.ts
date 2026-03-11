@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { expandAgent } from '@/lib/agents/expand'
 import { SessionManager } from '@/lib/memory/session'
 import { OutlineSection } from '@/lib/agents/outline'
+import { llmRouter } from '@/lib/llm/router'
+import { createSSEStream } from '@/lib/streaming/sse'
+import { buildExpandPrompt, parseExpandResult } from '@/lib/agents/expand'
 
 export async function POST(req: NextRequest) {
   const { sessionId, paper_text } = await req.json()
@@ -21,14 +23,22 @@ export async function POST(req: NextRequest) {
     )
   }
 
-  try {
-    const result = await expandAgent.analyze({
-      paper_text,
-      outline_chapters: outline.chapters,
-    })
-    return NextResponse.json(result)
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : 'expand skill failed'
-    return NextResponse.json({ error: msg }, { status: 500 })
-  }
+  const prompt = buildExpandPrompt({ paper_text, outline_chapters: outline.chapters })
+
+  return createSSEStream({
+    models: [llmRouter.getModelId('expand'), llmRouter.getFallbackModelId('expand')],
+    messages: [{ role: 'user', content: prompt }],
+    maxTokens: 3000,
+    enableThinking: true,
+    timeoutMs: 120000,
+    async onComplete(fullText) {
+      try {
+        const result = parseExpandResult(fullText)
+        return { result }
+      } catch (err) {
+        console.error('[expand] parse failed:', err instanceof Error ? err.message : err)
+        return { parseError: '扩写解析失败，请重试' }
+      }
+    },
+  })
 }

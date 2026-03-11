@@ -64,6 +64,31 @@ function buildHeuristicTopic(input: TopicInput): TopicOutput {
   }
 }
 
+export function buildTopicStreamPrompt(input: TopicInput): string {
+  return `请帮助一位${input.major || ''}专业的学生确定论文主题。
+
+研究方向/兴趣：${input.direction}
+学科类型：${input.discipline || '未指定'}
+${input.existing_title ? `已有题目草稿：${input.existing_title}` : ''}
+
+请生成3-5个候选论文题目，每个包含：研究角度、可行性（高/中/低）和创新点。
+
+最后在回答末尾，使用如下固定格式单独输出（必须严格遵守格式，不要添加任何修饰）：
+
+最终推荐题目：【在此填写最佳题目全文，不要加括号或引号】
+核心研究问题：【在此填写研究问题全文，不要加括号或引号】`
+}
+
+/** Extract structured fields from the streamed text response */
+export function extractTopicFromText(text: string): { confirmed_title: string; research_question: string } {
+  const titleMatch = text.match(/最终推荐题目[：:]\s*【?(.+?)】?\s*(?:\n|$)/)
+  const questionMatch = text.match(/核心研究问题[：:]\s*【?(.+?)】?\s*(?:\n|$)/)
+  return {
+    confirmed_title: (titleMatch?.[1] ?? '').trim(),
+    research_question: (questionMatch?.[1] ?? '').trim(),
+  }
+}
+
 export class TopicAgent {
   async run(input: TopicInput): Promise<TopicOutput> {
     const modelId = llmRouter.getModelId('topic')

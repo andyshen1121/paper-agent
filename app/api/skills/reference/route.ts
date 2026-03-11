@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { referenceAgent } from '@/lib/agents/reference'
 import { SessionManager } from '@/lib/memory/session'
+import { llmRouter } from '@/lib/llm/router'
+import { createSSEStream } from '@/lib/streaming/sse'
+import { searchSemanticScholar, searchOpenAlex, buildReferencePrompt, parseReferenceResult } from '@/lib/agents/reference'
+import { Reference } from '@/lib/memory/session'
 
 export async function POST(req: NextRequest) {
   const { sessionId, input } = await req.json()
@@ -12,18 +15,48 @@ export async function POST(req: NextRequest) {
   const session = new SessionManager(sessionId)
   const context = await session.getContext()
 
-  try {
-    const result = await referenceAgent.run({
-      thesis_title: context.thesis_title,
-      research_question: context.research_question,
-      uploaded_refs: Array.isArray(input?.uploaded_refs) ? input.uploaded_refs : undefined,
-    })
+  const userQuery = (input?.query as string) ?? ''
+  const thesisTitle = context.thesis_title || userQuery
+  const researchQuestion = context.research_question || userQuery
+  const uploadedRefs: Reference[] = Array.isArray(input?.uploaded_refs) ? input.uploaded_refs : []
 
-    await session.set('references', result.references)
+  const prompt = buildReferencePrompt({ thesis_title: thesisTitle, research_question: researchQuestion })
 
-    return NextResponse.json(result)
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : 'reference skill failed'
-    return NextResponse.json({ error: msg }, { status: 500 })
-  }
+  return createSSEStream({
+    models: [llmRouter.getModelId('reference'), llmRouter.getFallbackModelId('reference')],
+    messages: [{ role: 'user', content: prompt }],
+    maxTokens: 4000,
+    enableThinking: true,
+    timeoutMs: 120000,
+    async onComplete(fullText) {
+      // Parse LLM output to get english keywords
+      const prelimResult = parseReferenceResult(fullText, []) as { _englishKeywords?: string[] }
+      const keywords = prelimResult._englishKeywords ?? []
+      const query = keywords.length > 0
+        ? keywords.slice(0, 3).join(' ')
+        : (thesisTitle || userQuery || 'academic research')
+
+      // Search OpenAlex + Semantic Scholar in parallel (both free, real links)
+      const [oalexRefs, ssRefs] = await Promise.all([
+        searchOpenAlex(query, 15).catch(() => [] as Reference[]),
+        searchSemanticScholar(query).catch(() => [] as Reference[]),
+      ])
+
+      const apiRefs = deduplicateRefs([...oalexRefs, ...ssRefs])
+      const result = parseReferenceResult(fullText, [...apiRefs, ...uploadedRefs])
+      await session.set('references', result.references)
+      return { result }
+    },
+  })
+}
+
+/** Deduplicate references by normalized title */
+function deduplicateRefs(refs: Reference[]): Reference[] {
+  const seen = new Set<string>()
+  return refs.filter(ref => {
+    const key = ref.title.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g, '')
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }

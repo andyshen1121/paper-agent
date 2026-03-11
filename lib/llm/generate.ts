@@ -33,58 +33,67 @@ export async function safeGenerateObject<T extends z.ZodTypeAny>(params: {
   maxOutputTokens?: number
   timeoutMs?: number
   fallbackToText?: boolean
+  fallbackModel?: LanguageModel
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  providerOptions?: Record<string, Record<string, any>>
 }): Promise<z.infer<T>> {
-  let primaryError: unknown
-  const timeoutSignal =
-    typeof AbortSignal !== 'undefined' &&
-    typeof AbortSignal.timeout === 'function' &&
-    params.timeoutMs &&
-    params.timeoutMs > 0
-      ? AbortSignal.timeout(params.timeoutMs)
-      : undefined
+  const models: LanguageModel[] = params.fallbackModel
+    ? [params.model, params.fallbackModel]
+    : [params.model]
 
-  try {
-    const { object } = await generateObject({
-      model: params.model,
-      schema: params.schema,
-      temperature: 1,
-      ...(params.maxOutputTokens ? { maxOutputTokens: params.maxOutputTokens } : {}),
-      ...(timeoutSignal ? { abortSignal: timeoutSignal } : {}),
-      ...(params.system ? { system: params.system } : {}),
-      prompt: params.prompt,
-    })
-    return object as z.infer<T>
-  } catch (error) {
-    primaryError = error
+  const errors: string[] = []
+
+  // DashScope 要求 prompt 中包含 "json" 关键词才能使用 json_object response_format
+  const prompt = params.prompt.toLowerCase().includes('json')
+    ? params.prompt
+    : params.prompt + '\n\n请以 JSON 格式输出。'
+
+  for (const model of models) {
+    const makeTimeoutSignal = () =>
+      typeof AbortSignal !== 'undefined' &&
+      typeof AbortSignal.timeout === 'function' &&
+      params.timeoutMs &&
+      params.timeoutMs > 0
+        ? AbortSignal.timeout(params.timeoutMs)
+        : undefined
+
+    // 1) Try structured output (generateObject)
+    try {
+      const { object } = await generateObject({
+        model,
+        schema: params.schema,
+        temperature: 1,
+        ...(params.maxOutputTokens ? { maxOutputTokens: params.maxOutputTokens } : {}),
+        ...(makeTimeoutSignal() ? { abortSignal: makeTimeoutSignal() } : {}),
+        ...(params.system ? { system: params.system } : {}),
+        ...(params.providerOptions ? { providerOptions: params.providerOptions } : {}),
+        prompt,
+      })
+      return object as z.infer<T>
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : String(error ?? 'unknown'))
+    }
+
+    if (params.fallbackToText === false) continue
+
+    // 2) Fallback: generateText + JSON extraction (same model)
+    try {
+      const { text } = await generateText({
+        model,
+        temperature: 1,
+        ...(params.maxOutputTokens ? { maxOutputTokens: params.maxOutputTokens } : {}),
+        ...(makeTimeoutSignal() ? { abortSignal: makeTimeoutSignal() } : {}),
+        ...(params.system ? { system: params.system } : {}),
+        ...(params.providerOptions ? { providerOptions: params.providerOptions } : {}),
+        prompt: prompt + '\n\n请直接输出 JSON 对象，不要包含任何说明文字、markdown 代码块或其他内容，只输出原始 JSON。',
+      })
+      const json = extractJson(text)
+      const parsed = JSON.parse(json)
+      return params.schema.parse(parsed)
+    } catch (fallbackError) {
+      errors.push(fallbackError instanceof Error ? fallbackError.message : String(fallbackError ?? 'unknown'))
+    }
   }
 
-  if (params.fallbackToText === false) {
-    const primaryMessage =
-      primaryError instanceof Error ? primaryError.message : String(primaryError ?? 'unknown')
-    throw new Error(`structured generation failed (primary=${primaryMessage}; fallback=disabled)`)
-  }
-
-  try {
-    // Fallback for thinking models (MiniMax, DeepSeek-R1, etc.)
-    // that embed <think>...</think> blocks breaking structured output parsers
-    const { text } = await generateText({
-      model: params.model,
-      temperature: 1,
-      ...(params.maxOutputTokens ? { maxOutputTokens: params.maxOutputTokens } : {}),
-      ...(timeoutSignal ? { abortSignal: timeoutSignal } : {}),
-      ...(params.system ? { system: params.system } : {}),
-      prompt: params.prompt + '\n\n请直接输出 JSON 对象，不要包含任何说明文字、markdown 代码块或其他内容，只输出原始 JSON。',
-    })
-    const json = extractJson(text)
-    const parsed = JSON.parse(json)
-    return params.schema.parse(parsed)
-  } catch (fallbackError) {
-    const primaryMessage =
-      primaryError instanceof Error ? primaryError.message : String(primaryError ?? 'unknown')
-    const fallbackMessage =
-      fallbackError instanceof Error ? fallbackError.message : String(fallbackError ?? 'unknown')
-    throw new Error(
-      `structured generation failed (primary=${primaryMessage}; fallback=${fallbackMessage})`
-    )
-  }
+  throw new Error(`structured generation failed (${errors.join('; ')})`)
 }

@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { outlineAgent } from '@/lib/agents/outline'
 import { SessionManager } from '@/lib/memory/session'
+import { llmRouter } from '@/lib/llm/router'
+import { createSSEStream } from '@/lib/streaming/sse'
+import { buildOutlinePrompt, parseOutlineResult } from '@/lib/agents/outline'
 
 export async function POST(req: NextRequest) {
   try {
-    const { sessionId } = await req.json()
+    const body = await req.json()
+    const { sessionId } = body
 
     if (!sessionId) {
       return NextResponse.json({ error: 'sessionId required' }, { status: 400 })
@@ -13,15 +16,29 @@ export async function POST(req: NextRequest) {
     const session = new SessionManager(sessionId)
     const context = await session.getContext()
 
-    const result = await outlineAgent.run({
-      thesis_title: context.thesis_title,
-      research_question: context.research_question,
-      references: context.references,
+    const thesisTitle = body.thesis_title || context.thesis_title
+    const researchQuestion = body.research_question || context.research_question
+    const references = body.references || context.references
+
+    const prompt = buildOutlinePrompt({ thesis_title: thesisTitle, research_question: researchQuestion, references })
+
+    return createSSEStream({
+      models: [llmRouter.getModelId('outline'), llmRouter.getFallbackModelId('outline')],
+      messages: [{ role: 'user', content: prompt }],
+      maxTokens: 4000,
+      enableThinking: true,
+      timeoutMs: 120000,
+      async onComplete(fullText) {
+        try {
+          const result = parseOutlineResult(fullText)
+          await session.set('outline_json', result)
+          return { outline: result }
+        } catch (err) {
+          console.error('[outline] parse failed:', err instanceof Error ? err.message : err)
+          return { parseError: '大纲 JSON 解析失败，请重试' }
+        }
+      },
     })
-
-    await session.set('outline_json', result)
-
-    return NextResponse.json(result)
   } catch (e) {
     const msg = e instanceof Error ? e.message : 'outline skill failed'
     return NextResponse.json({ error: msg }, { status: 500 })

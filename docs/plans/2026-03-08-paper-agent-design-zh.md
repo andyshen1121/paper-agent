@@ -22,6 +22,7 @@
 3. **框架 Agent** — 生成漏斗结构的章节框架
 4. **扩写 Agent** — 将用户自写的英文小论文扩展为完整的中文毕业论文
 5. **写作 Agent** — 按照各章节填充中文学术内容
+6. **对话 Agent** — 兜底对话，未命中技能时与用户自由交流
 
 ---
 
@@ -45,11 +46,11 @@
 │   意图识别 → 任务分解（DAG）→ Skill 路由 → 并行调度 → 聚合 │
 └──┬─────────┬──────────┬─────────┬──────────┬────────────┘
    │         │          │         │          │
-┌──▼──┐ ┌───▼──┐ ┌──────▼─┐ ┌───▼──┐ ┌────▼────┐
-│主题  │ │文献   │ │框架     │ │扩写   │ │写作     │
-│Agent│ │Agent │ │Agent   │ │Agent │ │Agent   │
-└──┬──┘ └───┬──┘ └──────┬─┘ └───┬──┘ └────┬────┘
-   │         │          │         │          │
+┌──▼──┐ ┌───▼──┐ ┌──────▼─┐ ┌───▼──┐ ┌────▼────┐ ┌───▼──┐
+│主题  │ │文献   │ │框架     │ │扩写   │ │写作     │ │对话   │
+│Agent│ │Agent │ │Agent   │ │Agent │ │Agent   │ │Agent │
+└──┬──┘ └───┬──┘ └──────┬─┘ └───┬──┘ └────┬────┘ └───┬──┘
+   │         │          │         │          │          │
 ┌──▼─────────▼──────────▼─────────▼──────────▼────────────┐
 │                      沙箱池                              │
 │   代码执行：Vercel Sandbox  ·  任务并行：p-limit 并发池    │
@@ -103,6 +104,7 @@ interface Task {
 | 文献搜索辅助 | Gemini Pro | Claude | 实时搜索/Grounding 能力 |
 | 框架生成（Outline） | Claude / Qwen | — | 结构化输出稳定 |
 | 小论文解析（Expand） | Claude | GPT-4o | 长文档理解能力 |
+| 兜底对话（Chat） | Kimi-K2.5 | Qwen3.5-Plus | 对话体验流畅，知识面广 |
 
 - 所有首选/备选模型均通过 `config/llm-routing.ts` 配置，无需修改代码即可切换
 - 降级链：首选模型 → 备选模型 → Claude Sonnet（最终兜底）
@@ -110,7 +112,7 @@ interface Task {
 
 ---
 
-## 五大 Skill Agent 设计
+## 六大 Skill Agent 设计
 
 ### 1. 主题 Agent（Topic Agent）
 - **输入：** 用户的研究方向 / 专业 / 兴趣描述
@@ -153,6 +155,15 @@ interface Task {
 - **输入：** 章节标题 + 写作要点 + 相关文献 + 会话上下文
 - **输出：** 该章节中文学术正文，含引用标注
 - 每个章节在独立的任务沙箱（Promise Pool 槽位）中运行
+
+### 6. 对话 Agent（Chat Agent）
+- **定位：** 兜底对话 Agent，当用户消息未命中上述任何技能 Agent 时自动触发
+- **输入：** 用户原始消息 + 当前论文上下文（题目、大纲、文献数量等）
+- **输出：** 自由对话回复，支持 SSE 流式 + thinking 展示
+- **能力：** 回答论文写作相关问题（格式规范、学术建议、写作技巧等），也可应对通用闲聊并适时引导回论文写作
+- **服务对象：** 本科生、硕士生、博士生及各类论文写作者
+- **模型选择：** 首选 Kimi-K2.5（对话流畅、知识面广），备选 Qwen3.5-Plus
+- **触发规则：** 规划器 LLM 判断 intent=chat，或 fast path 兜底
 
 ---
 
@@ -254,7 +265,8 @@ paper-agent/
 │       │   ├── reference/route.ts
 │       │   ├── outline/route.ts
 │       │   ├── expand/route.ts
-│       │   └── write/route.ts
+│       │   ├── write/route.ts
+│       │   └── chat/route.ts
 │       ├── upload/route.ts             # PDF 上传解析
 │       └── export/route.ts             # .docx / .pdf 导出
 ├── lib/
@@ -267,7 +279,8 @@ paper-agent/
 │   │   ├── reference.ts
 │   │   ├── outline.ts
 │   │   ├── expand.ts
-│   │   └── write.ts
+│   │   ├── write.ts
+│   │   └── chat.ts
 │   ├── sandbox/
 │   │   └── pool.ts                     # p-limit 并发池 + Vercel Sandbox 封装
 │   ├── memory/
