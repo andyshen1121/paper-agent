@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { buildTopicStreamPrompt, extractTopicFromText, TopicInput } from '@/lib/agents/topic'
 import { SessionManager } from '@/lib/memory/session'
+import { buildConversationHistory } from '@/lib/agents/history'
 import { llmRouter } from '@/lib/llm/router'
 import { createSSEStream } from '@/lib/streaming/sse'
 
@@ -47,7 +48,12 @@ export async function POST(req: NextRequest) {
   }
 
   const session = new SessionManager(sessionId)
-  const prompt = buildTopicStreamPrompt(topicInput)
+  const context = await session.getContext()
+  const topicInputWithHistory: TopicInput = {
+    ...topicInput,
+    conversation_history: buildConversationHistory(context.messages),
+  }
+  const prompt = buildTopicStreamPrompt(topicInputWithHistory)
 
   return createSSEStream({
     models: [llmRouter.getModelId('topic'), llmRouter.getFallbackModelId('topic')],

@@ -9,6 +9,7 @@ export interface TopicInput {
   major?: string
   discipline?: 'STEM' | 'humanities' | 'social_science' | 'other'
   existing_title?: string
+  conversation_history?: string
 }
 
 export interface TopicOutput {
@@ -60,18 +61,22 @@ function buildHeuristicTopic(input: TopicInput): TopicOutput {
   return {
     candidates,
     confirmed_title: candidates[0].title,
-    research_question: `在当前约束条件下，如何系统评估并优化“${base}”？`,
+    research_question: `在当前约束条件下，如何系统评估并优化"${base}"？`,
   }
 }
 
 export function buildTopicStreamPrompt(input: TopicInput): string {
+  const historyBlock = input.conversation_history
+    ? `\n多轮对话记忆（按时间顺序）：\n${input.conversation_history}\n`
+    : ''
+
   return `请帮助一位${input.major || ''}专业的学生确定论文主题。
 
 研究方向/兴趣：${input.direction}
 学科类型：${input.discipline || '未指定'}
-${input.existing_title ? `已有题目草稿：${input.existing_title}` : ''}
+${input.existing_title ? `已有题目草稿：${input.existing_title}` : ''}${historyBlock}
 
-请生成3-5个候选论文题目，每个包含：研究角度、可行性（高/中/低）和创新点。
+请生成 3-5 个候选论文题目，每个包含：研究角度、可行性（高/中/低）和创新点。
 
 最后在回答末尾，使用如下固定格式单独输出（必须严格遵守格式，不要添加任何修饰）：
 
@@ -81,8 +86,8 @@ ${input.existing_title ? `已有题目草稿：${input.existing_title}` : ''}
 
 /** Extract structured fields from the streamed text response */
 export function extractTopicFromText(text: string): { confirmed_title: string; research_question: string } {
-  const titleMatch = text.match(/最终推荐题目[：:]\s*【?(.+?)】?\s*(?:\n|$)/)
-  const questionMatch = text.match(/核心研究问题[：:]\s*【?(.+?)】?\s*(?:\n|$)/)
+  const titleMatch = text.match(/最终推荐题目 [：:]\s*【?(.+?)】?\s*(?:\n|$)/)
+  const questionMatch = text.match(/核心研究问题 [：:]\s*【?(.+?)】?\s*(?:\n|$)/)
   return {
     confirmed_title: (titleMatch?.[1] ?? '').trim(),
     research_question: (questionMatch?.[1] ?? '').trim(),
@@ -94,13 +99,17 @@ export class TopicAgent {
     const modelId = llmRouter.getModelId('topic')
     const model = getProvider(modelId)
 
+    const historyBlock = input.conversation_history
+      ? `\n多轮对话记忆（按时间顺序）：\n${input.conversation_history}\n`
+      : ''
+
     const prompt = `请帮助一位${input.major || ''}专业的本科生确定毕业论文主题。
 
 研究方向/兴趣：${input.direction}
 学科类型：${input.discipline || '未指定'}
-${input.existing_title ? `已有题目草稿：${input.existing_title}` : ''}
+${input.existing_title ? `已有题目草稿：${input.existing_title}` : ''}${historyBlock}
 
-请生成3-5个候选论文题目，每个包含：
+请生成 3-5 个候选论文题目，每个包含：
 - 具体的研究角度
 - 可行性评估（高/中/低）
 - 创新点说明
@@ -140,7 +149,7 @@ ${input.existing_title ? `已有题目草稿：${input.existing_title}` : ''}
 
     const confirmedTitle = object.confirmed_title.trim() || candidates[0].title
     const researchQuestion =
-      object.research_question.trim() || `围绕“${confirmedTitle}”的核心研究问题是什么？`
+      object.research_question.trim() || `围绕"${confirmedTitle}"的核心研究问题是什么？`
 
     return {
       candidates: candidates.slice(0, 5),
