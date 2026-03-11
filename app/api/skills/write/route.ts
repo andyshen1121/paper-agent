@@ -34,7 +34,12 @@ export async function POST(req: NextRequest) {
       maxTokens: 3000,
       enableThinking: true,
       timeoutMs: 120000,
-      async onComplete() {
+      async onComplete(fullText) {
+        const assistantText = fullText.trim()
+        if (assistantText) {
+          await session.addMessage({ role: 'assistant', content: assistantText, timestamp: Date.now() })
+        }
+
         await session.set('progress', {
           ...context.progress,
           [section_id]: 'done',

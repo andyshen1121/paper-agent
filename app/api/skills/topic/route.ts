@@ -46,6 +46,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'invalid request body' }, { status: 400 })
   }
 
+  const session = new SessionManager(sessionId)
   const prompt = buildTopicStreamPrompt(topicInput)
 
   return createSSEStream({
@@ -56,9 +57,13 @@ export async function POST(req: NextRequest) {
     timeoutMs: 120000,
     async onComplete(fullText) {
       const { confirmed_title, research_question } = extractTopicFromText(fullText)
+      const assistantText = fullText.trim()
+
+      if (assistantText) {
+        await session.addMessage({ role: 'assistant', content: assistantText, timestamp: Date.now() })
+      }
 
       if (confirmed_title || research_question) {
-        const session = new SessionManager(sessionId)
         await Promise.allSettled([
           confirmed_title ? session.set('thesis_title', confirmed_title) : Promise.resolve(),
           research_question ? session.set('research_question', research_question) : Promise.resolve(),

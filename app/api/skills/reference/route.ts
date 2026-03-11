@@ -29,6 +29,11 @@ export async function POST(req: NextRequest) {
     enableThinking: true,
     timeoutMs: 120000,
     async onComplete(fullText) {
+      const assistantText = fullText.trim()
+      if (assistantText) {
+        await session.addMessage({ role: 'assistant', content: assistantText, timestamp: Date.now() })
+      }
+
       // Parse LLM output to get english keywords
       const prelimResult = parseReferenceResult(fullText, []) as { _englishKeywords?: string[] }
       const keywords = prelimResult._englishKeywords ?? []

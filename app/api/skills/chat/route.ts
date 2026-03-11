@@ -18,6 +18,10 @@ export async function POST(req: NextRequest) {
 
   const session = new SessionManager(sessionId)
   const context = await session.getContext()
+
+  // 存储用户消息
+  await session.addMessage({ role: 'user', content: userMessage, timestamp: Date.now() })
+
   const prompt = buildChatPrompt(userMessage, context)
 
   return createSSEStream({
@@ -26,5 +30,13 @@ export async function POST(req: NextRequest) {
     maxTokens: 2000,
     enableThinking: true,
     timeoutMs: 120000,
+    async onComplete(fullText) {
+      const assistantText = fullText.trim()
+      if (assistantText.length > 0) {
+        // 存储助手回复
+        await session.addMessage({ role: 'assistant', content: assistantText, timestamp: Date.now() })
+      }
+      return {}
+    },
   })
 }

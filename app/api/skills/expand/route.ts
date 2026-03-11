@@ -32,6 +32,11 @@ export async function POST(req: NextRequest) {
     enableThinking: true,
     timeoutMs: 120000,
     async onComplete(fullText) {
+      const assistantText = fullText.trim()
+      if (assistantText) {
+        await session.addMessage({ role: 'assistant', content: assistantText, timestamp: Date.now() })
+      }
+
       try {
         const result = parseExpandResult(fullText)
         return { result }
