@@ -139,6 +139,9 @@ export class SessionManager {
     try {
       const raw = await this.redis.hgetall(this.key)
       const messages: Message[] = raw?.messages ? JSON.parse(raw.messages) : []
+      // 去重：如果最近同角色的消息内容相同，跳过（防止 planner 和 skill 路由双写）
+      const lastSameRole = [...messages].reverse().find(m => m.role === message.role)
+      if (lastSameRole && lastSameRole.content === message.content) return
       messages.push(message)
       const trimmed = messages.slice(-MAX_MESSAGES)
       await this.set('messages', trimmed)

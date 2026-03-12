@@ -6,7 +6,7 @@ import { createSSEStream } from '@/lib/streaming/sse'
 import { buildExpandPrompt, parseExpandResult } from '@/lib/agents/expand'
 
 export async function POST(req: NextRequest) {
-  const { sessionId, paper_text } = await req.json()
+  const { sessionId, paper_text, userMessage } = await req.json()
 
   if (!sessionId || !paper_text) {
     return NextResponse.json({ error: 'sessionId and paper_text required' }, { status: 400 })
@@ -33,6 +33,9 @@ export async function POST(req: NextRequest) {
     timeoutMs: 120000,
     async onComplete(fullText) {
       const assistantText = fullText.trim()
+      if (userMessage) {
+        await session.addMessage({ role: 'user', content: userMessage, timestamp: Date.now() })
+      }
       if (assistantText) {
         await session.addMessage({ role: 'assistant', content: assistantText, timestamp: Date.now() })
       }

@@ -33,12 +33,14 @@ export async function POST(req: NextRequest) {
   let sessionId: string
   let topicInput: TopicInput
 
+  let userMessage: string | undefined
   try {
     const body = await req.json()
     if (!body.sessionId || !body.input) {
       return NextResponse.json({ error: 'sessionId and input required' }, { status: 400 })
     }
     sessionId = body.sessionId
+    userMessage = typeof body.userMessage === 'string' ? body.userMessage : undefined
     topicInput = normalizeInput(body.input)
     if (!topicInput.direction.trim()) {
       return NextResponse.json({ error: 'input.direction required' }, { status: 400 })
@@ -65,6 +67,10 @@ export async function POST(req: NextRequest) {
       const { confirmed_title, research_question } = extractTopicFromText(fullText)
       const assistantText = fullText.trim()
 
+      // 先写用户消息（兜底：planner 路由在冷启动时可能写入失败）
+      if (userMessage) {
+        await session.addMessage({ role: 'user', content: userMessage, timestamp: Date.now() })
+      }
       if (assistantText) {
         await session.addMessage({ role: 'assistant', content: assistantText, timestamp: Date.now() })
       }

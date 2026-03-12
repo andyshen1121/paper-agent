@@ -6,7 +6,7 @@ import { searchSemanticScholar, searchOpenAlex, buildReferencePrompt, parseRefer
 import { Reference } from '@/lib/memory/session'
 
 export async function POST(req: NextRequest) {
-  const { sessionId, input } = await req.json()
+  const { sessionId, input, userMessage } = await req.json()
 
   if (!sessionId) {
     return NextResponse.json({ error: 'sessionId required' }, { status: 400 })
@@ -30,6 +30,9 @@ export async function POST(req: NextRequest) {
     timeoutMs: 120000,
     async onComplete(fullText) {
       const assistantText = fullText.trim()
+      if (userMessage) {
+        await session.addMessage({ role: 'user', content: userMessage, timestamp: Date.now() })
+      }
       if (assistantText) {
         await session.addMessage({ role: 'assistant', content: assistantText, timestamp: Date.now() })
       }

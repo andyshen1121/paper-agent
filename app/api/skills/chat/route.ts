@@ -17,7 +17,8 @@ export async function POST(req: NextRequest) {
   }
 
   const session = new SessionManager(sessionId)
-  // context.messages 已由 planner route 写入当前 user 消息，此处直接读取即可
+  // 先兜底写入用户消息（planner 路由冷启动时可能写入失败，session.addMessage 有去重保护）
+  await session.addMessage({ role: 'user', content: userMessage, timestamp: Date.now() })
   const context = await session.getContext()
 
   const systemPrompt = buildChatSystemPrompt(context)

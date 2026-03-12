@@ -378,7 +378,7 @@ export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
           }
           return runStreamingSkill(
             '/api/skills/topic',
-            { sessionId, input: topicInput },
+            { sessionId, input: topicInput, userMessage },
             (fields, textContent) => {
               const extractedTitle = (fields.confirmed_title as string) ?? ''
               if (extractedTitle) {
@@ -394,7 +394,7 @@ export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
         case 'reference': {
           return runStreamingSkill(
             '/api/skills/reference',
-            { sessionId, input: task.input },
+            { sessionId, input: task.input, userMessage },
             (fields) => {
               const result = fields.result as Record<string, unknown> | undefined
               if (result) {
@@ -410,7 +410,7 @@ export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
         case 'outline': {
           return runStreamingSkill(
             '/api/skills/outline',
-            { sessionId },
+            { sessionId, userMessage },
             (fields) => {
               // 解析失败时服务端返回 parseError
               if (fields.parseError) {
@@ -437,7 +437,7 @@ export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
 
           return runStreamingSkill(
             '/api/skills/expand',
-            { sessionId, paper_text: paperText },
+            { sessionId, paper_text: paperText, userMessage },
           )
         }
         case 'write': {

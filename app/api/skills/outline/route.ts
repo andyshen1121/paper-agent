@@ -7,7 +7,7 @@ import { buildOutlinePrompt, parseOutlineResult } from '@/lib/agents/outline'
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
-    const { sessionId } = body
+    const { sessionId, userMessage } = body
 
     if (!sessionId) {
       return NextResponse.json({ error: 'sessionId required' }, { status: 400 })
@@ -30,6 +30,9 @@ export async function POST(req: NextRequest) {
       timeoutMs: 120000,
       async onComplete(fullText) {
         const assistantText = fullText.trim()
+        if (userMessage) {
+          await session.addMessage({ role: 'user', content: userMessage as string, timestamp: Date.now() })
+        }
         if (assistantText) {
           await session.addMessage({ role: 'assistant', content: assistantText, timestamp: Date.now() })
         }
