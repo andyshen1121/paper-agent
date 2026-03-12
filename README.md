@@ -36,7 +36,7 @@
 - **编辑器**：题目内联编辑、A4 风格排版、`prose` 中文排版优化、SSE 打字光标与段落高亮淡出动画
 - **空状态升级**：支持「从零开始」选题入口 + 「小论文扩写」拖拽上传 PDF/TXT
 - **Agent 面板**：磨砂玻璃头部、执行链状态栏（任务/沙箱）、渐变用户气泡、附件上传按钮
-- **流式协议升级**：`write` 路由使用 `toUIMessageStreamResponse()`，前端按 UI Message SSE 增量渲染
+- **流式协议升级**：所有 skill 路由统一使用 `createSSEStream()` 输出 SSE 流，前端按 `thinking/text/done/error` 事件增量渲染
 
 ### 界面预览
 
@@ -91,17 +91,10 @@
 
 系统不依赖 LangChain / LangGraph 等重框架，采用**配置驱动的 LLM 路由**方案：
 
-- 规划器（Planner）通过 `generateObject` 将用户意图解析为 DAG 任务计划
-- 每类任务路由到最擅长该场景的模型（如中文写作用 Qwen，文献搜索用 Gemini）
+- 规划器（Planner）通过原生 fetch + JSON 模式将用户意图解析为 DAG 任务计划
+- 每类任务路由到最擅长该场景的模型（如中文写作用 Qwen，代码分析用 GLM）
 - 首选/备选模型均通过 `config/llm-routing.ts` 配置，无需改代码即可切换
-
-| 任务类型 | 首选模型 | 备选模型 |
-|---------|---------|---------|
-| 规划 / 推理 | Claude Sonnet | GPT-4o |
-| 中文写作 | Qwen-Max | DeepSeek-V3 |
-| 文献搜索辅助 | Gemini Flash | Claude Sonnet |
-| 框架生成 | Claude Sonnet | Qwen-Max |
-| 小论文解析 | Claude Sonnet | GPT-4o |
+- 所有模型统一通过阿里云 Coding Plan 端点（`coding.dashscope.aliyuncs.com`）调用，仅需 `ALIYUN_CODING_API_KEY` 一个密钥
 
 ### 双层沙箱架构
 
@@ -110,16 +103,20 @@
 | 代码执行沙箱 | Vercel Sandbox（Firecracker microVM） | 理工科数据分析、图表生成 |
 | 任务并行隔离 | p-limit 并发池（默认并发数 5） | 多 Skill Agent 同时执行，互不干扰 |
 
-### 会话记忆
+### 会话状态管理
+
+论文结构化状态（题目、研究问题、大纲、文献、进度）**完全由前端管理**，通过 `WorkspaceShell` 的 React state 维护，每次 API 调用时在 request body 中传递。
 
 ```
-Upstash Redis Hash: session:{sessionId}
-  ├── thesis_title        论文题目
-  ├── research_question   研究问题
-  ├── outline_json        章节树 JSON
-  ├── references          文献列表
-  ├── progress            各章节进度
-  └── messages[]          对话历史（滚动窗口，保留最近 20 条，TTL 7 天）
+前端 React State（WorkspaceShell）
+  ├── thesisTitle         论文题目
+  ├── researchQuestion    研究问题
+  ├── outline[]           章节树
+  ├── references[]        文献列表
+  └── progress{}          各章节进度
+
+Redis（仅对话消息）
+  └── session:{sessionId}:messages   List 类型，滚动窗口最近 20 条，TTL 1 天
 ```
 
 ---
@@ -131,7 +128,7 @@ Upstash Redis Hash: session:{sessionId}
 | 前端框架 | Next.js 16 + TailwindCSS（App Router） |
 | 前端交互 | Framer Motion + Lucide React + @dnd-kit + Tailwind Typography |
 | 后端 | Next.js Route Handlers（统一 Vercel 部署） |
-| LLM 调用 | Vercel AI SDK（多 Provider 统一封装，支持 streaming） |
+| LLM 调用 | 阿里云 Coding Plan API + 原生 fetch（统一 SSE 流式输出） |
 | 代码沙箱 | Vercel Sandbox（Firecracker microVM） |
 | 任务并发 | p-limit（Promise 并发池） |
 | 会话记忆 | Upstash Redis（Serverless） |
@@ -180,7 +177,7 @@ paper-agent/
 │   │   ├── expand.ts
 │   │   └── write.ts
 │   ├── sandbox/pool.ts                 # p-limit 并发池 + Vercel Sandbox 封装
-│   ├── memory/session.ts               # Redis 会话上下文管理
+│   ├── memory/session.ts               # Redis 对话消息管理（仅消息）
 │   ├── parsers/pdf.ts                  # PDF 文本提取
 │   └── export/document.ts             # .docx 生成
 ├── config/
@@ -197,16 +194,15 @@ paper-agent/
 复制 `.env.local.example` 为 `.env.local` 并填入以下配置：
 
 ```bash
-# LLM API Keys
-ANTHROPIC_API_KEY=
-GOOGLE_GENERATIVE_AI_API_KEY=
-OPENAI_API_KEY=
-QWEN_API_KEY=
-DEEPSEEK_API_KEY=
+# 阿里云 Coding Plan API（必需，用于所有 LLM 调用）
+ALIYUN_CODING_API_KEY=
 
-# Upstash Redis
+# Upstash Redis（线上部署需要）
 UPSTASH_REDIS_REST_URL=
 UPSTASH_REDIS_REST_TOKEN=
+
+# 本地开发可用本地 Redis
+REDIS_URL=redis://localhost:6379
 
 # Neon Postgres
 POSTGRES_URL=

@@ -24,12 +24,12 @@ npx vitest run lib/agents/planner.test.ts -t "test name"
 
 ```
 用户输入 → POST /api/planner
-  → SessionManager 从 Redis 加载 ThesisContext
-  → PlannerAgent.plan() 用 generateObject 输出 TaskPlan（DAG）
-  → 按依赖顺序调度，sandboxPool.run() 并行执行各任务
+  → 前端 buildClientContext() 将论文状态（题目/大纲/文献/进度）放入 request body
+  → PlannerAgent.plan() 用原生 fetch + JSON 输出 TaskPlan（DAG）
+  → 按依赖顺序调度各任务
   → POST /api/skills/{skill} 分发给对应 Skill Agent
-  → SSE 流式推送到前端（write skill 用 `toUIMessageStreamResponse()`）
-  → POST /api/export 生成 .docx 或 Markdown
+  → lib/streaming/sse.ts createSSEStream() 统一处理流式输出
+  → POST /api/export 生成 .docx 或 Markdown（无需 Redis）
 ```
 
 ### LLM 路由
@@ -38,9 +38,13 @@ npx vitest run lib/agents/planner.test.ts -t "test name"
 
 `lib/llm/router.ts` 导出单例 `llmRouter`，所有 Agent 通过 `llmRouter.getModelId(task)` 和 `llmRouter.getFallbackModelId(task)` 获取模型 ID，再由 `lib/llm/providers.ts` 的 `getProvider(modelId)` 返回 Vercel AI SDK 的 provider 实例。失败时 Agent 自行 catch 并切换到 fallback 模型。
 
-### 会话记忆
+### 会话记忆（前端驱动 + Redis 消息）
 
-`lib/memory/session.ts` 的 `SessionManager` 以 `session:{sessionId}` 为 key 存储 Redis Hash，字段包括 `thesis_title`、`research_question`、`outline_json`（JSON 字符串）、`references`（JSON 字符串）、`progress`、`messages`（滚动窗口，最多 20 条）。TTL 7 天。`getContext()` 返回已解析的 `ThesisContext` 对象。
+论文结构化状态（题目、研究问题、大纲、文献、进度）**完全由前端管理**，通过 `WorkspaceShell` 的 React state 维护，每次 API 调用时在 request body 中传递。
+
+Redis 仅存储对话消息（`session:{sessionId}:messages`，List 类型，滚动窗口最多 20 条，TTL 1 天）。`SessionManager` 只有三个方法：`addMessage()`、`getMessages()`、`destroy()`。
+
+`ThesisContext` 接口仍保留供 agent 消费，但由 API 路由从 request body 组装，不再从 Redis 构建。
 
 ### 并发沙箱
 
@@ -77,7 +81,7 @@ npx vitest run lib/agents/planner.test.ts -t "test name"
 - 保持三栏沉浸式布局：左 `260px` / 中自适应 / 右 `350px`
 - 使用 `bg-slate-50` 与 `bg-white` 层次区分面板，不使用粗重分割线
 - 大纲拖拽只改前端排序，不直接修改后端 outline schema
-- `write` 流式内容在前端通过 `parseJsonEventStream + uiMessageChunkSchema` 解析 `text-delta`
+- 所有 skill 路由统一通过 `lib/streaming/sse.ts` 的 `createSSEStream()` 输出 SSE 流，前端通过 `parseSSEResponse()` 解析 `thinking`/`text`/`done`/`error` 事件
 - 新增按钮/卡片优先保持圆角、轻边框、`shadow-sm` 和浅色交互动效
 
 ### 三栏工具栏对齐规范（必须遵守）
@@ -145,7 +149,8 @@ npx vitest run lib/agents/planner.test.ts -t "test name"
 - **Next.js 16**：动态路由 `params` 类型为 `Promise<{id: string}>`，必须 `await`
 - **Qwen / DeepSeek** 通过 OpenAI 兼容端点接入，见 `lib/llm/providers.ts`
 - 测试文件与源文件同目录（`*.test.ts`），使用 vitest，路径别名 `@` 指向仓库根目录
-- `write` skill 的 `/api/skills/write/route.ts` 返回 `result.toUIMessageStreamResponse()`，是唯一 SSE 流式路由
+- 所有 skill 路由通过 `createSSEStream()` 返回统一 SSE 格式，不再使用 Vercel AI SDK 的 `toUIMessageStreamResponse()`
+- `ALIYUN_CODING_API_KEY` 是必需的环境变量，所有 LLM 调用（qwen3/glm/kimi/MiniMax）都经阿里云 Coding Plan 端点
 
 ## 调试教训（必须遵守，不要再犯）
 
