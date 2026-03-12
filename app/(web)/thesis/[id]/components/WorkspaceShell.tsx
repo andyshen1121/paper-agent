@@ -168,7 +168,9 @@ function useResizable(
   return { width, onMouseDown }
 }
 
-export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
+export default function WorkspaceShell({ sessionId: _urlSessionId }: { sessionId: string }) {
+  // 每次页面挂载（含刷新）都生成新 sessionId，重置时也换新 id
+  const [sessionId, setSessionId] = useState(() => createId())
   const leftPanel = useResizable('left', 260, 180, 400)
   const rightPanel = useResizable('right', 350, 260, 500)
   const [thesisTitle, setThesisTitle] = useState('未命名论文')
@@ -701,6 +703,7 @@ export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
     setActiveView('editor')
     setStreamingSectionId(null)
     setHighlightSignal(null)
+    setSessionId(createId())
     setResetting(false)
     setResetDialogOpen(false)
   }, [sessionId])

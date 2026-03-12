@@ -28,7 +28,7 @@ export interface Message {
   timestamp: number
 }
 
-const SESSION_TTL = 60 * 60 * 24 * 7 // 7 days
+const SESSION_TTL = 60 * 60 * 24 // 1 day
 const MAX_MESSAGES = 20
 
 // 统一 Redis 操作接口
