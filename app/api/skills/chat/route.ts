@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { SessionManager } from '@/lib/memory/session'
 import { llmRouter } from '@/lib/llm/router'
 import { createSSEStream } from '@/lib/streaming/sse'
-import { buildChatPrompt } from '@/lib/agents/chat'
+import { buildChatSystemPrompt } from '@/lib/agents/chat'
 
 export async function POST(req: NextRequest) {
   const { sessionId, input } = await req.json()
@@ -17,23 +17,26 @@ export async function POST(req: NextRequest) {
   }
 
   const session = new SessionManager(sessionId)
+  // context.messages 已由 planner route 写入当前 user 消息，此处直接读取即可
   const context = await session.getContext()
 
-  // 存储用户消息
-  await session.addMessage({ role: 'user', content: userMessage, timestamp: Date.now() })
+  const systemPrompt = buildChatSystemPrompt(context)
 
-  const prompt = buildChatPrompt(userMessage, context)
+  // 将完整历史（含当前 user 消息）以标准 messages 数组格式传入模型
+  const messages: Array<{ role: string; content: string }> = [
+    { role: 'system', content: systemPrompt },
+    ...context.messages.map(m => ({ role: m.role, content: m.content })),
+  ]
 
   return createSSEStream({
     models: [llmRouter.getModelId('chat'), llmRouter.getFallbackModelId('chat')],
-    messages: [{ role: 'user', content: prompt }],
+    messages,
     maxTokens: 2000,
     enableThinking: true,
     timeoutMs: 120000,
     async onComplete(fullText) {
       const assistantText = fullText.trim()
       if (assistantText.length > 0) {
-        // 存储助手回复
         await session.addMessage({ role: 'assistant', content: assistantText, timestamp: Date.now() })
       }
       return {}

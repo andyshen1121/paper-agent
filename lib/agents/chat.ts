@@ -4,7 +4,7 @@
 
 import { ThesisContext } from '@/lib/memory/session'
 
-export function buildChatPrompt(userMessage: string, context: ThesisContext): string {
+export function buildChatSystemPrompt(context: ThesisContext): string {
   const contextLines: string[] = []
   if (context.thesis_title) {
     contextLines.push(`论文题目：${context.thesis_title}`)
@@ -44,10 +44,10 @@ export function buildChatPrompt(userMessage: string, context: ThesisContext): st
 # 约束
 - 不提供代写、抄袭等学术不端建议
 - 涉及专业领域知识时，建议用户咨询导师或查阅专业资料
-- 不确定的信息要诚实说明
+- 不确定的信息要诚实说明${contextBlock}`
+}
 
-${contextBlock}
-
-# 用户消息
-${userMessage}`
+/** @deprecated 仅保留兼容性，新代码请使用 buildChatSystemPrompt */
+export function buildChatPrompt(userMessage: string, context: ThesisContext): string {
+  return buildChatSystemPrompt(context) + '\n\n# 用户消息\n' + userMessage
 }

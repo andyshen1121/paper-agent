@@ -86,8 +86,8 @@ ${input.existing_title ? `已有题目草稿：${input.existing_title}` : ''}${h
 
 /** Extract structured fields from the streamed text response */
 export function extractTopicFromText(text: string): { confirmed_title: string; research_question: string } {
-  const titleMatch = text.match(/最终推荐题目 [：:]\s*【?(.+?)】?\s*(?:\n|$)/)
-  const questionMatch = text.match(/核心研究问题 [：:]\s*【?(.+?)】?\s*(?:\n|$)/)
+  const titleMatch = text.match(/最终推荐题目\s*[：:]\s*【?(.+?)】?\s*(?:\n|$)/)
+  const questionMatch = text.match(/核心研究问题\s*[：:]\s*【?(.+?)】?\s*(?:\n|$)/)
   return {
     confirmed_title: (titleMatch?.[1] ?? '').trim(),
     research_question: (questionMatch?.[1] ?? '').trim(),

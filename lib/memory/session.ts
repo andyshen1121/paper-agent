@@ -142,8 +142,8 @@ export class SessionManager {
       messages.push(message)
       const trimmed = messages.slice(-MAX_MESSAGES)
       await this.set('messages', trimmed)
-    } catch {
-      // Redis unavailable — skip persistence
+    } catch (err) {
+      console.error('[SessionManager] addMessage failed:', err)
     }
   }
 

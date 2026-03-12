@@ -127,6 +127,11 @@ write 技能的 input 规则（严格遵守）：
     const fallbackModelId = llmRouter.getFallbackModelId('planner')
     const systemPrompt = this.buildSystemPrompt(context)
 
+    // 仅取 user 角色的历史消息，帮助 planner 理解多轮意图（如"继续写下一节"）
+    const historyMessages = context.messages
+      .filter(m => m.role === 'user')
+      .map(m => ({ role: 'user' as const, content: m.content }))
+
     for (const modelId of [primaryModelId, fallbackModelId]) {
       try {
         const res = await fetch(`${baseURL}/chat/completions`, {
@@ -139,6 +144,7 @@ write 技能的 input 规则（严格遵守）：
             model: modelId,
             messages: [
               { role: 'system', content: systemPrompt },
+              ...historyMessages,
               { role: 'user', content: userMessage },
             ],
             max_tokens: 600,
