@@ -108,21 +108,20 @@ chat 任务格式（前置条件失败时）：
 - instruction：给 chat agent 的引导指令（告诉它应该引导用户做什么）
 
 示例：
-{"intent":"chat","tasks":[{"id":"t1","skill":"chat","input":{"message":"<用户原始消息>"},"instruction":"用户想生成大纲，但尚未确认论文题目。请引导用户从候选题目中选择一个，告知用户直接输入"确认第X个题目"或"就用这个题目"即可完成确认。不要自行生成大纲内容。","dependsOn":[],"sandbox":"task"}]}
+{"intent":"chat","tasks":[{"id":"t1","skill":"chat","input":{"message":"<用户原始消息>"},"instruction":"用户想生成大纲，但还没有论文题目。请引导用户先确定选题。","dependsOn":[],"sandbox":"task"}]}
 
 前置条件表：
 
-| 用户意图 | 前置条件 | instruction 内容（引导指令） |
-|---------|---------|-------------------------------|
-| outline（生成大纲） | 论文题目已设定 AND 用户在历史消息中明确确认过题目（说过"确认/选择/就用/用这个/用第X个"等） | "用户想生成大纲，但尚未明确确认论文题目。请告知用户：系统已推荐候选题目，需要用户输入'确认第X个'或'就用这个题目'来明确选定后，才能生成大纲。不要自行生成大纲。" |
-| outline（生成大纲） | 论文题目已设定（但未经用户确认） | 同上 |
-| outline（生成大纲） | 论文题目未设定 | "用户想生成大纲，但还没有论文题目。请引导用户先使用选题工具确定研究方向，输入'帮我推荐论文题目'即可开始。不要自行生成大纲。" |
-| reference（搜索文献） | 论文题目已设定 | 无需引导，直接路由 reference |
-| reference（搜索文献） | 论文题目未设定 | "用户想搜索文献，但还没有论文题目。请引导用户先确定选题，再搜索相关文献。不要自行列举文献。" |
-| write（写正文） | 题目已设定 AND 大纲已生成 | 无需引导，直接路由 write |
-| write（写正文） | 题目未设定 OR 大纲未生成 | "用户想写正文，但前置步骤未完成。请说明需要先完成：①确认题目 ②生成大纲，再生成正文。告知用户当前缺少哪个步骤。不要自行撰写正文。" |
+| 用户意图 | 前置条件 | 处理方式 |
+|---------|---------|---------|
+| outline（生成大纲） | 论文题目已设定 | 直接路由 outline |
+| outline（生成大纲） | 论文题目未设定 | 路由 chat，instruction="用户想生成大纲，但还没有论文题目。请引导用户先确定选题，输入'帮我推荐论文题目'即可开始。不要自行生成大纲。" |
+| reference（搜索文献） | 论文题目已设定 | 直接路由 reference |
+| reference（搜索文献） | 论文题目未设定 | 路由 chat，instruction="用户想搜索文献，但还没有论文题目。请引导用户先确定选题，再搜索相关文献。" |
+| write（写正文） | 题目已设定 AND 大纲已生成 | 直接路由 write |
+| write（写正文） | 题目未设定 OR 大纲未生成 | 路由 chat，instruction="用户想写正文，但前置步骤未完成。请说明需要先完成：①确认题目 ②生成大纲，再生成正文。告知用户当前缺少哪个步骤。" |
 
-**题目确认判断规则**：检查历史用户消息中是否出现过"确认/选择/就用/用这个/用第X/我要用/我选"等表示明确选定的表达。仅凭题目已设定不能视为已确认。
+**重要：题目已设定 = 可以继续**。只要上下文中论文题目不是【未设定】，就视为用户已有题目，无需额外确认。用户说"选择推荐题目""用第1个""选候选2""生成大纲"等表述都表示接受当前题目，应直接路由到 outline，不要反复要求用户用特定格式确认。
 
 ## 意图判断规则（前置条件通过后，按顺序匹配）
 
@@ -170,10 +169,14 @@ chat 任务格式（前置条件失败时）：
     const fallbackModelId = llmRouter.getFallbackModelId('planner')
     const systemPrompt = this.buildSystemPrompt(context)
 
-    // 仅取 user 角色的历史消息，帮助 planner 理解多轮意图（如"继续写下一节"）
-    const historyMessages = context.messages
-      .filter(m => m.role === 'user')
-      .map(m => ({ role: 'user' as const, content: m.content }))
+    // 传入完整对话历史（user + assistant），planner 需要看到 assistant 推荐的题目等上下文
+    // 截断过长的 assistant 消息避免 token 爆炸（保留前 500 字）
+    const historyMessages = context.messages.map(m => ({
+      role: m.role as 'user' | 'assistant',
+      content: m.role === 'assistant' && m.content.length > 500
+        ? m.content.slice(0, 500) + '...(已截断)'
+        : m.content,
+    }))
 
     for (const modelId of [primaryModelId, fallbackModelId]) {
       try {
