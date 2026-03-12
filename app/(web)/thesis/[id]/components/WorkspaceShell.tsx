@@ -173,11 +173,14 @@ export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
   const router = useRouter()
 
   // 刷新页面时跳转到新 UUID，实现新 session
+  // 用 nav.startTime 标记已处理的 reload，防止客户端跳转后死循环
   useEffect(() => {
     const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
-    if (nav?.type === 'reload') {
-      router.replace(`/thesis/${createId()}`)
-    }
+    if (nav?.type !== 'reload') return
+    const reloadKey = String(nav.startTime)
+    if (sessionStorage.getItem('handled-reload') === reloadKey) return
+    sessionStorage.setItem('handled-reload', reloadKey)
+    router.replace(`/thesis/${createId()}`)
   }, [router])
 
   const leftPanel = useResizable('left', 260, 180, 400)
