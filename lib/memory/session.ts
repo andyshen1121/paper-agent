@@ -1,6 +1,8 @@
 import { Redis as UpstashRedis } from '@upstash/redis'
 import IORedis from 'ioredis'
 
+// ThesisContext 仍然保留，供 planner/chat 等 agent 使用
+// 不再由 SessionManager 从 Redis 构建，改为由 API 路由从 request body 组装
 export interface ThesisContext {
   thesis_title: string
   research_question: string
@@ -31,16 +33,13 @@ export interface Message {
 const SESSION_TTL = 60 * 60 * 24 // 1 day
 const MAX_MESSAGES = 20
 
-// 统一 Redis 操作接口
+// Redis 操作接口 — 仅保留 messages 所需的方法
 interface RedisAdapter {
-  hgetall(key: string): Promise<Record<string, string> | null>
-  hset(key: string, fields: Record<string, string>): Promise<void>
-  expire(key: string, seconds: number): Promise<void>
   del(key: string): Promise<void>
-  // List 操作（用于 messages，避免 read-modify-write 竞态）
   rpush(key: string, value: string): Promise<void>
   lrange(key: string, start: number, stop: number): Promise<string[]>
   ltrim(key: string, start: number, stop: number): Promise<void>
+  expire(key: string, seconds: number): Promise<void>
 }
 
 // Upstash REST adapter
@@ -48,15 +47,6 @@ class UpstashAdapter implements RedisAdapter {
   private client: UpstashRedis
   constructor() {
     this.client = UpstashRedis.fromEnv({ automaticDeserialization: false, retry: { retries: 0 } })
-  }
-  async hgetall(key: string) {
-    return (await this.client.hgetall(key) as Record<string, string> | null) ?? null
-  }
-  async hset(key: string, fields: Record<string, string>) {
-    await this.client.hset(key, fields)
-  }
-  async expire(key: string, seconds: number) {
-    await this.client.expire(key, seconds)
   }
   async del(key: string) {
     await this.client.del(key)
@@ -70,6 +60,9 @@ class UpstashAdapter implements RedisAdapter {
   async ltrim(key: string, start: number, stop: number) {
     await this.client.ltrim(key, start, stop)
   }
+  async expire(key: string, seconds: number) {
+    await this.client.expire(key, seconds)
+  }
 }
 
 // Local Redis (ioredis) adapter
@@ -77,18 +70,6 @@ class LocalRedisAdapter implements RedisAdapter {
   private client: IORedis
   constructor(url: string) {
     this.client = new IORedis(url, { maxRetriesPerRequest: 2 })
-  }
-  async hgetall(key: string) {
-    const data = await this.client.hgetall(key)
-    return Object.keys(data).length > 0 ? data : null
-  }
-  async hset(key: string, fields: Record<string, string>) {
-    const args: string[] = []
-    for (const [k, v] of Object.entries(fields)) { args.push(k, v) }
-    await this.client.hset(key, ...args)
-  }
-  async expire(key: string, seconds: number) {
-    await this.client.expire(key, seconds)
   }
   async del(key: string) {
     await this.client.del(key)
@@ -101,6 +82,9 @@ class LocalRedisAdapter implements RedisAdapter {
   }
   async ltrim(key: string, start: number, stop: number) {
     await this.client.ltrim(key, start, stop)
+  }
+  async expire(key: string, seconds: number) {
+    await this.client.expire(key, seconds)
   }
 }
 
@@ -129,33 +113,11 @@ function getAdapter(): RedisAdapter | null {
 
 export class SessionManager {
   private redis: RedisAdapter | null
-  private key: string
   private messagesKey: string
 
   constructor(sessionId: string) {
     this.redis = getAdapter()
-    this.key = `session:${sessionId}`
     this.messagesKey = `session:${sessionId}:messages`
-  }
-
-  async get(): Promise<Partial<Record<string, string>>> {
-    if (!this.redis) return {}
-    try {
-      return (await this.redis.hgetall(this.key)) ?? {}
-    } catch {
-      return {}
-    }
-  }
-
-  async set(field: string, value: unknown): Promise<void> {
-    if (!this.redis) return
-    try {
-      const serialized = typeof value === 'string' ? value : JSON.stringify(value)
-      await this.redis.hset(this.key, { [field]: serialized })
-      await this.redis.expire(this.key, SESSION_TTL)
-    } catch (err) {
-      console.error(`[SessionManager] set(${field}) failed:`, err)
-    }
   }
 
   async addMessage(message: Message): Promise<void> {
@@ -177,36 +139,18 @@ export class SessionManager {
     }
   }
 
-  async getContext(): Promise<ThesisContext> {
-    if (!this.redis) return this.buildContext({}, [])
+  async getMessages(): Promise<Message[]> {
+    if (!this.redis) return []
     try {
-      const [raw, msgStrings] = await Promise.all([
-        this.redis.hgetall(this.key),
-        this.redis.lrange(this.messagesKey, 0, -1),
-      ])
-      const messages = msgStrings.map(s => JSON.parse(s) as Message)
-      return this.buildContext(raw ?? {}, messages)
+      const msgStrings = await this.redis.lrange(this.messagesKey, 0, -1)
+      return msgStrings.map(s => JSON.parse(s) as Message)
     } catch {
-      return this.buildContext({}, [])
-    }
-  }
-
-  buildContext(raw: Record<string, string>, messages: Message[]): ThesisContext {
-    return {
-      thesis_title:      raw.thesis_title ?? '',
-      research_question: raw.research_question ?? '',
-      outline:           raw.outline_json ? JSON.parse(raw.outline_json) : {},
-      references:        raw.references ? JSON.parse(raw.references) : [],
-      progress:          raw.progress ? JSON.parse(raw.progress) : {},
-      messages,
+      return []
     }
   }
 
   async destroy(): Promise<void> {
     if (!this.redis) return
-    await Promise.allSettled([
-      this.redis.del(this.key),
-      this.redis.del(this.messagesKey),
-    ])
+    await this.redis.del(this.messagesKey).catch(() => {})
   }
 }

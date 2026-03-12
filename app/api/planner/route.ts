@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { plannerAgent } from '@/lib/agents/planner'
-import { SessionManager } from '@/lib/memory/session'
+import { SessionManager, ThesisContext } from '@/lib/memory/session'
 import { llmRouter } from '@/lib/llm/router'
 
 export async function POST(req: NextRequest) {
   try {
-    const { message, sessionId } = await req.json()
+    const { message, sessionId, context: clientContext } = await req.json()
 
     if (!message || !sessionId) {
       return NextResponse.json(
@@ -15,9 +15,19 @@ export async function POST(req: NextRequest) {
     }
 
     const session = new SessionManager(sessionId)
-    const context = await session.getContext()
+    const messages = await session.getMessages()
 
     await session.addMessage({ role: 'user', content: message, timestamp: Date.now() })
+
+    // 从前端传入的 context 组装 ThesisContext
+    const context: ThesisContext = {
+      thesis_title: clientContext?.thesis_title ?? '',
+      research_question: clientContext?.research_question ?? '',
+      outline: clientContext?.outline ?? {},
+      references: clientContext?.references ?? [],
+      progress: clientContext?.progress ?? {},
+      messages,
+    }
 
     const plan = await plannerAgent.plan(message, context)
 

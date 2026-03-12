@@ -6,24 +6,24 @@ import { createSSEStream } from '@/lib/streaming/sse'
 import { buildExpandPrompt, parseExpandResult } from '@/lib/agents/expand'
 
 export async function POST(req: NextRequest) {
-  const { sessionId, paper_text, userMessage } = await req.json()
+  const { sessionId, paper_text, userMessage, outline } = await req.json()
 
   if (!sessionId || !paper_text) {
     return NextResponse.json({ error: 'sessionId and paper_text required' }, { status: 400 })
   }
 
-  const session = new SessionManager(sessionId)
-  const context = await session.getContext()
-
-  const outline = context.outline as { chapters?: OutlineSection[] }
-  if (!outline?.chapters?.length) {
+  // 从 request body 读取 outline，不再从 Redis Hash
+  const outlineData = outline as { chapters?: OutlineSection[] } | undefined
+  if (!outlineData?.chapters?.length) {
     return NextResponse.json(
       { error: 'Outline not found. Run outline agent first.' },
       { status: 400 }
     )
   }
 
-  const prompt = buildExpandPrompt({ paper_text, outline_chapters: outline.chapters })
+  const session = new SessionManager(sessionId)
+
+  const prompt = buildExpandPrompt({ paper_text, outline_chapters: outlineData.chapters })
 
   return createSSEStream({
     models: [llmRouter.getModelId('expand'), llmRouter.getFallbackModelId('expand')],

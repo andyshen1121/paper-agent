@@ -50,10 +50,10 @@ export async function POST(req: NextRequest) {
   }
 
   const session = new SessionManager(sessionId)
-  const context = await session.getContext()
+  const messages = await session.getMessages()
   const topicInputWithHistory: TopicInput = {
     ...topicInput,
-    conversation_history: buildConversationHistory(context.messages),
+    conversation_history: buildConversationHistory(messages),
   }
   const prompt = buildTopicStreamPrompt(topicInputWithHistory)
 
@@ -67,7 +67,6 @@ export async function POST(req: NextRequest) {
       const { confirmed_title, research_question } = extractTopicFromText(fullText)
       const assistantText = fullText.trim()
 
-      // 先写用户消息（兜底：planner 路由在冷启动时可能写入失败）
       if (userMessage) {
         await session.addMessage({ role: 'user', content: userMessage, timestamp: Date.now() })
       }
@@ -75,13 +74,7 @@ export async function POST(req: NextRequest) {
         await session.addMessage({ role: 'assistant', content: assistantText, timestamp: Date.now() })
       }
 
-      if (confirmed_title || research_question) {
-        await Promise.allSettled([
-          confirmed_title ? session.set('thesis_title', confirmed_title) : Promise.resolve(),
-          research_question ? session.set('research_question', research_question) : Promise.resolve(),
-        ])
-      }
-
+      // 不再写入 Redis Hash，仅通过 SSE done event 返回给前端
       return { confirmed_title, research_question }
     },
   })

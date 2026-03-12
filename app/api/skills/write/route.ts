@@ -6,26 +6,21 @@ import { buildWritePrompt } from '@/lib/agents/write'
 
 export async function POST(req: NextRequest) {
   try {
-    const { sessionId, section_id, section_title, notes } = await req.json()
+    const { sessionId, section_id, section_title, notes, thesis_title, references } = await req.json()
 
     if (!sessionId || !section_id) {
       return NextResponse.json({ error: 'sessionId and section_id required' }, { status: 400 })
     }
 
     const session = new SessionManager(sessionId)
-    const context = await session.getContext()
 
-    await session.set('progress', {
-      ...context.progress,
-      [section_id]: 'generating',
-    })
-
+    // 从 request body 读取上下文，不再从 Redis Hash 读写
     const prompt = buildWritePrompt({
       section_id,
       section_title,
       notes,
-      thesis_title: context.thesis_title,
-      references: context.references,
+      thesis_title: thesis_title ?? '',
+      references: references ?? [],
     })
 
     return createSSEStream({
@@ -39,11 +34,7 @@ export async function POST(req: NextRequest) {
         if (assistantText) {
           await session.addMessage({ role: 'assistant', content: assistantText, timestamp: Date.now() })
         }
-
-        await session.set('progress', {
-          ...context.progress,
-          [section_id]: 'done',
-        })
+        // progress 状态完全由前端管理
         return { section_id }
       },
     })

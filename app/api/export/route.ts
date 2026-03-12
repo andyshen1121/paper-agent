@@ -1,19 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { SessionManager } from '@/lib/memory/session'
 import { buildDocxBuffer, ThesisDocument, ChapterContent } from '@/lib/export/document'
 
 export async function POST(req: NextRequest) {
-  const { sessionId, format, chapters_content } = await req.json()
-
-  if (!sessionId) {
-    return NextResponse.json({ error: 'sessionId required' }, { status: 400 })
-  }
-
-  const session = new SessionManager(sessionId)
-  const context = await session.getContext()
+  const { format, chapters_content, thesis_title } = await req.json()
 
   const thesis: ThesisDocument = {
-    title: context.thesis_title || '毕业论文',
+    title: thesis_title || '毕业论文',
     chapters: (chapters_content ?? []).map((c: ChapterContent) => ({
       title: c.title,
       content: c.content,

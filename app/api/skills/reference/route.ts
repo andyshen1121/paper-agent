@@ -6,18 +6,18 @@ import { searchSemanticScholar, searchOpenAlex, buildReferencePrompt, parseRefer
 import { Reference } from '@/lib/memory/session'
 
 export async function POST(req: NextRequest) {
-  const { sessionId, input, userMessage } = await req.json()
+  const { sessionId, input, userMessage, thesis_title, research_question } = await req.json()
 
   if (!sessionId) {
     return NextResponse.json({ error: 'sessionId required' }, { status: 400 })
   }
 
   const session = new SessionManager(sessionId)
-  const context = await session.getContext()
 
   const userQuery = (input?.query as string) ?? ''
-  const thesisTitle = context.thesis_title || userQuery
-  const researchQuestion = context.research_question || userQuery
+  // 从 request body 读取上下文，不再从 Redis Hash
+  const thesisTitle = thesis_title || userQuery
+  const researchQuestion = research_question || userQuery
   const uploadedRefs: Reference[] = Array.isArray(input?.uploaded_refs) ? input.uploaded_refs : []
 
   const prompt = buildReferencePrompt({ thesis_title: thesisTitle, research_question: researchQuestion })
@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
 
       const apiRefs = deduplicateRefs([...oalexRefs, ...ssRefs])
       const result = parseReferenceResult(fullText, [...apiRefs, ...uploadedRefs])
-      await session.set('references', result.references)
+      // 不再写入 Redis Hash，通过 SSE done event 返回
       return { result }
     },
   })

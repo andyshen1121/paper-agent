@@ -14,11 +14,11 @@ export async function POST(req: NextRequest) {
     }
 
     const session = new SessionManager(sessionId)
-    const context = await session.getContext()
 
-    const thesisTitle = body.thesis_title || context.thesis_title
-    const researchQuestion = body.research_question || context.research_question
-    const references = body.references || context.references
+    // 从 request body 读取上下文，不再从 Redis Hash
+    const thesisTitle = body.thesis_title ?? ''
+    const researchQuestion = body.research_question ?? ''
+    const references = body.references ?? []
 
     const prompt = buildOutlinePrompt({ thesis_title: thesisTitle, research_question: researchQuestion, references })
 
@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
 
         try {
           const result = parseOutlineResult(fullText)
-          await session.set('outline_json', result)
+          // 不再写入 Redis Hash，通过 SSE done event 返回
           return { outline: result }
         } catch (err) {
           console.error('[outline] parse failed:', err instanceof Error ? err.message : err)

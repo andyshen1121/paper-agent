@@ -186,6 +186,7 @@ export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
   const leftPanel = useResizable('left', 260, 180, 400)
   const rightPanel = useResizable('right', 350, 260, 500)
   const [thesisTitle, setThesisTitle] = useState('未命名论文')
+  const [researchQuestion, setResearchQuestion] = useState('')
   const [outline, setOutline] = useState<OutlineSection[]>([])
   const [progress, setProgress] = useState<Record<string, NodeProgress>>({})
   const [chapterContents, setChapterContents] = useState<Record<string, string>>({})
@@ -221,6 +222,15 @@ export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
     [orderedSections, chapterContents]
   )
 
+  // 构建传递给后端的论文上下文
+  const buildClientContext = useCallback(() => ({
+    thesis_title: thesisTitle === '未命名论文' ? '' : thesisTitle,
+    research_question: researchQuestion,
+    outline: outline.length > 0 ? { chapters: outline } : {},
+    references,
+    progress,
+  }), [thesisTitle, researchQuestion, outline, references, progress])
+
   const applyTraceStatus = useCallback((traceId: string, status: AgentTrace['status']) => {
     setTraces(prev => prev.map(trace => (trace.id === traceId ? { ...trace, status } : trace)))
   }, [])
@@ -252,6 +262,8 @@ export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
           section_id: section.id,
           section_title: section.title,
           notes: section.notes,
+          thesis_title: thesisTitle === '未命名论文' ? '' : thesisTitle,
+          references,
         }),
       })
 
@@ -291,7 +303,7 @@ export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
       setHighlightSignal({ sectionId: section.id, token: Date.now() })
       setStreamingSectionId(null)
     },
-    [sessionId, updateSectionProgress, upsertSectionContent]
+    [sessionId, thesisTitle, references, updateSectionProgress, upsertSectionContent]
   )
 
   const runWithLimit = useCallback(async <T,>(items: T[], worker: (item: T) => Promise<void>) => {
@@ -388,13 +400,21 @@ export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
                 const title = (titleMatch?.[1] ?? '').trim()
                 if (title) setThesisTitle(title)
               }
+              const extractedRQ = (fields.research_question as string) ?? ''
+              if (extractedRQ) {
+                setResearchQuestion(extractedRQ)
+              }
             },
           )
         }
         case 'reference': {
           return runStreamingSkill(
             '/api/skills/reference',
-            { sessionId, input: task.input, userMessage },
+            {
+              sessionId, input: task.input, userMessage,
+              thesis_title: thesisTitle === '未命名论文' ? '' : thesisTitle,
+              research_question: researchQuestion,
+            },
             (fields) => {
               const result = fields.result as Record<string, unknown> | undefined
               if (result) {
@@ -410,7 +430,12 @@ export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
         case 'outline': {
           return runStreamingSkill(
             '/api/skills/outline',
-            { sessionId, userMessage },
+            {
+              sessionId, userMessage,
+              thesis_title: thesisTitle === '未命名论文' ? '' : thesisTitle,
+              research_question: researchQuestion,
+              references,
+            },
             (fields) => {
               // 解析失败时服务端返回 parseError
               if (fields.parseError) {
@@ -437,7 +462,7 @@ export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
 
           return runStreamingSkill(
             '/api/skills/expand',
-            { sessionId, paper_text: paperText, userMessage },
+            { sessionId, paper_text: paperText, userMessage, outline: outline.length > 0 ? { chapters: outline } : undefined },
           )
         }
         case 'write': {
@@ -489,7 +514,7 @@ export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
         }
         case 'chat': {
           const chatInput = (task.input.message as string) ?? userMessage ?? ''
-          const body: Record<string, unknown> = { sessionId, input: chatInput }
+          const body: Record<string, unknown> = { sessionId, input: chatInput, context: buildClientContext() }
           // 透传 planner 注入的引导指令（前置条件失败场景）
           if (task.instruction) body.instruction = task.instruction
           return runStreamingSkill('/api/skills/chat', body)
@@ -500,7 +525,7 @@ export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
         }
       }
     },
-    [sessionId, orderedSections, runWithLimit, runWriteForSection, runStreamingSkill, chapterContents, progress]
+    [sessionId, thesisTitle, researchQuestion, outline, references, orderedSections, buildClientContext, runWithLimit, runWriteForSection, runStreamingSkill, chapterContents, progress]
   )
 
   const handleSend = useCallback(
@@ -523,7 +548,7 @@ export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
         const planResponse = await fetch('/api/planner', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: planningMessage, sessionId }),
+          body: JSON.stringify({ message: planningMessage, sessionId, context: buildClientContext() }),
         })
 
         let plan: {
@@ -635,7 +660,7 @@ export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
         setChatLoading(false)
       }
     },
-    [sessionId, applyTraceStatus, runPlannerTask]
+    [sessionId, buildClientContext, applyTraceStatus, runPlannerTask]
   )
 
   const handleOutlineRegenerate = useCallback(async () => {
@@ -718,7 +743,7 @@ export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
         const response = await fetch('/api/export', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sessionId, format, chapters_content: payload }),
+          body: JSON.stringify({ format, chapters_content: payload, thesis_title: thesisTitle }),
         })
 
         if (!response.ok) {
@@ -736,7 +761,7 @@ export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
         setExporting(false)
       }
     },
-    [chapters, sessionId, thesisTitle]
+    [chapters, thesisTitle]
   )
 
   return (
