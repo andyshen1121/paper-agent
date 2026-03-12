@@ -87,7 +87,7 @@ export class PlannerAgent {
 - write: 为具体章节生成正文内容（写正文、生成某章某节的内容）
 - expand: 将英文小论文扩展为完整中文毕业论文（小论文扩写）
 - export: 导出论文为 docx/pdf
-- chat: 兜底对话（闲聊、提问、格式疑问、写作建议等不属于上述技能的任何内容）
+- chat: 兜底对话、流程引导（闲聊、提问、前置条件未满足时的主动引导）
 
 当前论文上下文：
 - 论文题目：${context.thesis_title || '【未设定】'}
@@ -97,26 +97,51 @@ ${outlineInfo}
 - 参考文献数量：${context.references.length}
 - 写作进度：${JSON.stringify(context.progress)}
 
-意图判断规则（严格按顺序，先匹配到的规则立即生效，不再继续判断）：
-1. 用户提到"文献/参考文献/检索/搜索/查找/找文献/相关文献/文献综述（作为搜索请求而非章节名）" → intent=reference，input 必须填 {"query":"用户提到的研究方向或关键词"}
-   - 反例：用户说"生成文献综述这一节" → 这是写正文，走规则3（write）
-   - 正例："帮我搜索相关文献"、"找一些参考文献"、"查找量子计算的文献"、"搜一下文献" → 全部走 reference
-   - 即使论文题目未设定，只要用户明确请求文献检索，必须走 reference，不走 topic
-2. 用户提到"研究方向/选题/推荐题目/确定题目/帮我选题/我的研究方向是/我想研究" → intent=topic
-3. 用户提到"大纲/框架/章节结构/生成大纲" → intent=outline
-4. 用户提到"生成/写" + 具体章节名（绪论/背景/结论/综述/方法/分析/展望/文献综述）→ intent=write
-5. 用户提到"小论文/扩写/paper/英文论文" → intent=expand
-6. 论文题目为【未设定】且用户描述研究方向（但未涉及文献检索）→ intent=topic
-7. 大纲为 NOT SET 且用户要生成具体章节内容 → intent=outline（需先有大纲）
-8. 以上规则都不匹配时 → intent=chat，input={"message":"用户原始消息"}（兜底对话）
+## 前置条件检查（优先于一切意图规则）
 
-write 技能的 input 规则（严格遵守）：
-- 用户要求生成某个具体章节时，必须在 input 中填写 "section_id"，值为上面大纲中对应的 id
-- 例如用户说"生成绪论的研究背景"，匹配大纲中的 "ch1-1"，则 input={"section_id":"ch1-1"}
-- 如果用户说"生成第一章"（整章），为该章下每个小节各创建一个 write task，每个 task 的 section_id 不同
-- 如果用户说"生成全文/生成所有正文"，不填 section_id（空 input），系统会自动生成所有未完成章节
+在路由到具体 skill 之前，先检查前置条件是否满足。不满足时一律路由到 chat 引导用户：
 
-请输出 JSON，格式：{"intent":"skill名","tasks":[{"id":"t1","skill":"write","input":{"section_id":"ch1-1"},"dependsOn":[],"sandbox":"task"}]}`
+| 用户意图 | 前置条件 | 前置条件未满足时的 chat 引导内容 |
+|---------|---------|-------------------------------|
+| reference（搜索文献） | 论文题目已设定 | "您还没有确定论文题目，建议先使用【选题】功能确定研究方向和题目，再搜索相关文献。需要我帮您推荐题目吗？" |
+| outline（生成大纲） | 论文题目已设定 | "生成大纲需要先确定论文题目。需要我帮您推荐几个选题方向吗？" |
+| write（写正文） | 论文题目已设定 AND 大纲已生成 | 题目未设定："请先确定论文题目，再生成大纲，然后才能写正文。" / 仅大纲未设定："请先生成论文大纲，再生成正文内容。需要现在生成大纲吗？" |
+
+chat 引导任务的 input 格式：{"message": "引导话术"}
+
+## 意图判断规则（前置条件通过后，按顺序匹配）
+
+1. 用户提到"文献/参考文献/检索/搜索/查找/找文献/相关文献"（作为检索请求）
+   - 前置条件满足（题目已设定）→ intent=reference，input={"query":"用户提到的研究方向或关键词"}
+   - 前置条件不满足（题目未设定）→ intent=chat，引导先选题
+   - 反例：用户说"生成文献综述这一节" → 这是写正文（write），不是搜索
+
+2. 用户提到"研究方向/选题/推荐题目/确定题目/帮我选题/我的研究方向是/我想研究"
+   → intent=topic（无前置条件限制）
+
+3. 用户提到"大纲/框架/章节结构/生成大纲"
+   - 前置条件满足 → intent=outline
+   - 前置条件不满足 → intent=chat，引导先选题
+
+4. 用户提到"生成/写" + 具体章节名（绪论/背景/结论/综述/方法/分析/展望/文献综述）
+   - 前置条件满足 → intent=write
+   - 前置条件不满足 → intent=chat，引导补全前置步骤
+
+5. 用户提到"小论文/扩写/paper/英文论文" → intent=expand（无前置条件限制）
+
+6. 论文题目为【未设定】且用户描述研究方向（未涉及文献检索）→ intent=topic
+
+7. 大纲为 NOT SET 且用户要生成具体章节内容 → intent=chat，引导先生成大纲
+
+8. 以上规则都不匹配 → intent=chat，input={"message":"用户原始消息"}
+
+## write 技能的 input 规则
+
+- 生成具体章节：input={"section_id":"ch1-1"}（值来自上方大纲 id）
+- 生成整章：为该章下每个小节各创建一个 write task，section_id 各不同
+- 生成全文：空 input {}，系统自动生成所有未完成章节
+
+请输出 JSON，格式：{"intent":"skill名","tasks":[{"id":"t1","skill":"chat","input":{"message":"引导话术"},"dependsOn":[],"sandbox":"task"}]}`
   }
 
   async plan(userMessage: string, context: ThesisContext): Promise<TaskPlan> {
