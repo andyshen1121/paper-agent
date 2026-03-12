@@ -129,8 +129,8 @@ export class SessionManager {
       const serialized = typeof value === 'string' ? value : JSON.stringify(value)
       await this.redis.hset(this.key, { [field]: serialized })
       await this.redis.expire(this.key, SESSION_TTL)
-    } catch {
-      // Redis unavailable — skip persistence
+    } catch (err) {
+      console.error(`[SessionManager] set(${field}) failed:`, err)
     }
   }
 
