@@ -489,10 +489,10 @@ export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
         }
         case 'chat': {
           const chatInput = (task.input.message as string) ?? userMessage ?? ''
-          return runStreamingSkill(
-            '/api/skills/chat',
-            { sessionId, input: chatInput },
-          )
+          const body: Record<string, unknown> = { sessionId, input: chatInput }
+          // 透传 planner 注入的引导指令（前置条件失败场景）
+          if (task.instruction) body.instruction = task.instruction
+          return runStreamingSkill('/api/skills/chat', body)
         }
         default: {
           const exhaustiveCheck: never = task.skill

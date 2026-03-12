@@ -41,6 +41,7 @@ export interface PlannerTask {
   id: string
   skill: SkillName
   input: Record<string, unknown>
+  instruction?: string
   dependsOn: string[]
   sandbox: 'code' | 'task'
 }

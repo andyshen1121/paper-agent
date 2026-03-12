@@ -5,7 +5,7 @@ import { createSSEStream } from '@/lib/streaming/sse'
 import { buildChatSystemPrompt } from '@/lib/agents/chat'
 
 export async function POST(req: NextRequest) {
-  const { sessionId, input } = await req.json()
+  const { sessionId, input, instruction } = await req.json()
 
   if (!sessionId) {
     return NextResponse.json({ error: 'sessionId required' }, { status: 400 })
@@ -21,7 +21,8 @@ export async function POST(req: NextRequest) {
   await session.addMessage({ role: 'user', content: userMessage, timestamp: Date.now() })
   const context = await session.getContext()
 
-  const systemPrompt = buildChatSystemPrompt(context)
+  // instruction 由 planner 注入（前置条件引导等场景），不保存到历史，仅影响本轮系统提示
+  const systemPrompt = buildChatSystemPrompt(context, typeof instruction === 'string' ? instruction : undefined)
 
   // 将完整历史（含当前 user 消息）以标准 messages 数组格式传入模型
   const messages: Array<{ role: string; content: string }> = [
