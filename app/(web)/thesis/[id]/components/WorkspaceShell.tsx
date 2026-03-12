@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import ChatPanel from './ChatPanel'
 import EditorPanel from './EditorPanel'
 import OutlinePanel from './OutlinePanel'
@@ -168,9 +169,17 @@ function useResizable(
   return { width, onMouseDown }
 }
 
-export default function WorkspaceShell({ sessionId: _urlSessionId }: { sessionId: string }) {
-  // 每次页面挂载（含刷新）都生成新 sessionId，重置时也换新 id
-  const [sessionId, setSessionId] = useState(() => createId())
+export default function WorkspaceShell({ sessionId }: { sessionId: string }) {
+  const router = useRouter()
+
+  // 刷新页面时跳转到新 UUID，实现新 session
+  useEffect(() => {
+    const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+    if (nav?.type === 'reload') {
+      router.replace(`/thesis/${createId()}`)
+    }
+  }, [router])
+
   const leftPanel = useResizable('left', 260, 180, 400)
   const rightPanel = useResizable('right', 350, 260, 500)
   const [thesisTitle, setThesisTitle] = useState('未命名论文')
@@ -687,26 +696,13 @@ export default function WorkspaceShell({ sessionId: _urlSessionId }: { sessionId
         body: JSON.stringify({ sessionId }),
       })
     } catch {
-      // Redis 不可用也继续清空前端状态
+      // Redis 不可用也继续跳转
     }
-    setThesisTitle('未命名论文')
-    setOutline([])
-    setProgress({})
-    setChapterContents({})
-    setMessages([{
-      id: createId(),
-      role: 'assistant',
-      content: '工作台已重置。告诉我你的研究方向，或上传文献 PDF，我会把任务拆解并推进写作流程。',
-    }])
-    setTraces([])
-    setReferences([])
-    setActiveView('editor')
-    setStreamingSectionId(null)
-    setHighlightSignal(null)
-    setSessionId(createId())
     setResetting(false)
     setResetDialogOpen(false)
-  }, [sessionId])
+    // 跳转到新 UUID，实现全新 session
+    router.push(`/thesis/${createId()}`)
+  }, [sessionId, router])
 
   const handleExport = useCallback(
     async (format: 'docx' | 'markdown') => {
