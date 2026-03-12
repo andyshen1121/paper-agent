@@ -64,22 +64,33 @@ export function createSSEStream(options: StreamOptions): Response {
           body.response_format = { type: 'json_object' }
         }
 
+        const apiKey = API_KEY()
+        if (!apiKey) {
+          console.error(`[sse] ${modelId}: ALIYUN_CODING_API_KEY is not set`)
+          return false
+        }
+
         let apiRes: globalThis.Response
         try {
           apiRes = await fetch(`${BASE_URL}/chat/completions`, {
             method: 'POST',
             headers: {
-              Authorization: `Bearer ${API_KEY()}`,
+              Authorization: `Bearer ${apiKey}`,
               'Content-Type': 'application/json',
             },
             body: JSON.stringify(body),
             signal: AbortSignal.timeout(timeoutMs),
           })
-        } catch {
+        } catch (err) {
+          console.error(`[sse] ${modelId} fetch failed:`, err instanceof Error ? err.message : err)
           return false
         }
 
-        if (!apiRes.ok || !apiRes.body) return false
+        if (!apiRes.ok || !apiRes.body) {
+          const errText = apiRes.body ? await apiRes.text().catch(() => '') : ''
+          console.error(`[sse] ${modelId} HTTP ${apiRes.status}: ${errText.slice(0, 500)}`)
+          return false
+        }
 
         const reader = apiRes.body.getReader()
         const decoder = new TextDecoder()
@@ -159,7 +170,11 @@ export function createSSEStream(options: StreamOptions): Response {
         }
 
         if (!success && !hasEmittedData) {
-          emit({ type: 'error', message: 'all models failed' })
+          const apiKey = API_KEY()
+          const hint = !apiKey
+            ? '（原因：ALIYUN_CODING_API_KEY 环境变量未设置）'
+            : `（已尝试模型：${models.join(', ')}，请检查服务端日志）`
+          emit({ type: 'error', message: `all models failed${hint}` })
           controller.close()
           return
         }
