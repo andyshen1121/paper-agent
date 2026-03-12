@@ -37,6 +37,10 @@ interface RedisAdapter {
   hset(key: string, fields: Record<string, string>): Promise<void>
   expire(key: string, seconds: number): Promise<void>
   del(key: string): Promise<void>
+  // List 操作（用于 messages，避免 read-modify-write 竞态）
+  rpush(key: string, value: string): Promise<void>
+  lrange(key: string, start: number, stop: number): Promise<string[]>
+  ltrim(key: string, start: number, stop: number): Promise<void>
 }
 
 // Upstash REST adapter
@@ -56,6 +60,15 @@ class UpstashAdapter implements RedisAdapter {
   }
   async del(key: string) {
     await this.client.del(key)
+  }
+  async rpush(key: string, value: string) {
+    await this.client.rpush(key, value)
+  }
+  async lrange(key: string, start: number, stop: number) {
+    return (await this.client.lrange(key, start, stop)) as string[]
+  }
+  async ltrim(key: string, start: number, stop: number) {
+    await this.client.ltrim(key, start, stop)
   }
 }
 
@@ -79,6 +92,15 @@ class LocalRedisAdapter implements RedisAdapter {
   }
   async del(key: string) {
     await this.client.del(key)
+  }
+  async rpush(key: string, value: string) {
+    await this.client.rpush(key, value)
+  }
+  async lrange(key: string, start: number, stop: number) {
+    return this.client.lrange(key, start, stop)
+  }
+  async ltrim(key: string, start: number, stop: number) {
+    await this.client.ltrim(key, start, stop)
   }
 }
 
@@ -108,10 +130,12 @@ function getAdapter(): RedisAdapter | null {
 export class SessionManager {
   private redis: RedisAdapter | null
   private key: string
+  private messagesKey: string
 
   constructor(sessionId: string) {
     this.redis = getAdapter()
     this.key = `session:${sessionId}`
+    this.messagesKey = `session:${sessionId}:messages`
   }
 
   async get(): Promise<Partial<Record<string, string>>> {
@@ -137,42 +161,52 @@ export class SessionManager {
   async addMessage(message: Message): Promise<void> {
     if (!this.redis) return
     try {
-      const raw = await this.redis.hgetall(this.key)
-      const messages: Message[] = raw?.messages ? JSON.parse(raw.messages) : []
-      // 去重：如果最近同角色的消息内容相同，跳过（防止 planner 和 skill 路由双写）
-      const lastSameRole = [...messages].reverse().find(m => m.role === message.role)
-      if (lastSameRole && lastSameRole.content === message.content) return
-      messages.push(message)
-      const trimmed = messages.slice(-MAX_MESSAGES)
-      await this.set('messages', trimmed)
+      // 去重：读最后一条，避免 planner 和 skill 路由重复写入同一条消息
+      const last = await this.redis.lrange(this.messagesKey, -1, -1)
+      if (last.length > 0) {
+        const lastMsg = JSON.parse(last[0]) as Message
+        if (lastMsg.role === message.role && lastMsg.content === message.content) return
+      }
+      // RPUSH 原子追加，不需要先读全部再写回
+      await this.redis.rpush(this.messagesKey, JSON.stringify(message))
+      // 保留最新 MAX_MESSAGES 条
+      await this.redis.ltrim(this.messagesKey, -MAX_MESSAGES, -1)
+      await this.redis.expire(this.messagesKey, SESSION_TTL)
     } catch (err) {
       console.error('[SessionManager] addMessage failed:', err)
     }
   }
 
   async getContext(): Promise<ThesisContext> {
-    if (!this.redis) return this.buildContext({})
+    if (!this.redis) return this.buildContext({}, [])
     try {
-      const raw = (await this.redis.hgetall(this.key)) ?? {}
-      return this.buildContext(raw)
+      const [raw, msgStrings] = await Promise.all([
+        this.redis.hgetall(this.key),
+        this.redis.lrange(this.messagesKey, 0, -1),
+      ])
+      const messages = msgStrings.map(s => JSON.parse(s) as Message)
+      return this.buildContext(raw ?? {}, messages)
     } catch {
-      return this.buildContext({})
+      return this.buildContext({}, [])
     }
   }
 
-  buildContext(raw: Record<string, string>): ThesisContext {
+  buildContext(raw: Record<string, string>, messages: Message[]): ThesisContext {
     return {
       thesis_title:      raw.thesis_title ?? '',
       research_question: raw.research_question ?? '',
       outline:           raw.outline_json ? JSON.parse(raw.outline_json) : {},
       references:        raw.references ? JSON.parse(raw.references) : [],
       progress:          raw.progress ? JSON.parse(raw.progress) : {},
-      messages:          raw.messages ? JSON.parse(raw.messages) : [],
+      messages,
     }
   }
 
   async destroy(): Promise<void> {
     if (!this.redis) return
-    await this.redis.del(this.key)
+    await Promise.allSettled([
+      this.redis.del(this.key),
+      this.redis.del(this.messagesKey),
+    ])
   }
 }
